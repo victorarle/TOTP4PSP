@@ -4,6 +4,7 @@
 #include <psputils.h>
 #include <pspctrl.h>
 #include <pspgu.h>
+#include <psputility.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -299,6 +300,14 @@ main(int argc, char **argv)
 
     printf("Reading OTPauth keys...");
     struct OTPKey *head = readOTPFile(otpfile);
+    // A build that gets the RFC 6238 vectors wrong would show wrong codes that look right: show none
+    int selftestOK = totp_selftest();
+    // The time zone and daylight saving settings the PSP takes off its local time to get UTC
+    char zone[24] = "";
+    int zoneMinutes, dst;
+    if (sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_TIMEZONE, &zoneMinutes) >= 0
+        && sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_DAYLIGHTSAVINGS, &dst) >= 0)
+        totp_zone(zoneMinutes, dst, zone, sizeof(zone));
 
     int selected = 0;                  // index of the key in the band
     float shownSelected = 0;           // the band as drawn: slides towards `selected`
@@ -309,6 +318,7 @@ main(int argc, char **argv)
     // The keys by number, and their codes ("123 456"), computed again when the time step changes
     struct OTPKey **keys = calloc(num_otp_keys + 1, sizeof(*keys));
     char (*codes)[8] = calloc(num_otp_keys + 1, sizeof(*codes));
+    char nextCode[8] = "";             // the selected key's next code, in the last seconds of the current one
     if (keys == NULL || codes == NULL) sceKernelExitGame();
     struct OTPKey *key;
     for (i = 0, key = head; key != NULL; key = key->next) keys[i++] = key;
@@ -376,7 +386,14 @@ main(int argc, char **argv)
         // Header: title and position in the list
         intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, 0);
         intraFontPrint(ltn[8], MARGIN, 19, "TOTP 4 PSP");
-        if (head != NULL)
+        intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, INTRAFONT_ALIGN_CENTER);
+        intraFontPrint(ltn[8], 240, 19, zone);
+        if (!selftestOK)
+        {
+            intraFontSetStyle(ltn[8], SMALL_SCALE, AMBER, SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
+            intraFontPrint(ltn[8], 480 - MARGIN, 19, "SELF-TEST FAILED");
+        }
+        else if (head != NULL)
         {
             intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
             intraFontPrintf(ltn[8], 480 - MARGIN, 19, "%d / %d", selected + 1, num_otp_keys);
@@ -387,12 +404,21 @@ main(int argc, char **argv)
         {
             for (i = 0; i < num_otp_keys; i++)
             {
-                char raw[7];
-                totp_code(keys[i], counter, raw);
+                char raw[7] = "------";
+                if (selftestOK) totp_code(keys[i], counter, raw);
                 snprintf(codes[i], sizeof(codes[i]), "%.3s %s", raw, raw + 3);
             }
             codesCounter = counter;
             codesValid = 1;
+        }
+
+        // Next code of the selected key once the ring turns amber (not worth caching: 5 s of one key)
+        nextCode[0] = '\0';
+        if (selftestOK && head != NULL && secondsLeft <= LAST_SECONDS && totp_supported(keys[selected]))
+        {
+            char raw[7];
+            totp_code(keys[selected], counter + 1, raw);
+            snprintf(nextCode, sizeof(nextCode), "%.3s %s", raw, raw + 3);
         }
 
         // Each row blends between the band style (name, large code) and the row style (smaller
@@ -424,6 +450,19 @@ main(int argc, char **argv)
                 int clipTop = (int)fmaxf(y, 0), clipBottom = (int)fminf(y + h, 272);   // sceGuScissor takes a size
                 sceGuScissor(0, clipTop, 480, clipBottom - clipTop);
                 drawDigits(&largeDigits, MARGIN - 2, y + 33, code, WHITE_A((int)(alpha * dim * band)));
+                // The next code, small and amber, on the large code's baseline, left of the ring
+                if (i == selected && nextCode[0] != '\0')
+                {
+                    unsigned int a = (unsigned int)(alpha * band);
+                    float baseline = y + 33 + largeDigits.baseline;
+                    float right = RING_X - RING_OUT - 12;
+                    float left = right - digitsWidth(&smallDigits, nextCode);
+                    drawDigits(&smallDigits, left, baseline - smallDigits.baseline, nextCode,
+                               (AMBER & 0x00FFFFFF) | a << 24);
+                    intraFontSetStyle(ltn[8], SMALL_SCALE, (AMBER & 0x00FFFFFF) | a << 24, SHADOW, 0.f,
+                                      INTRAFONT_ALIGN_RIGHT);
+                    intraFontPrint(ltn[8], left - 6, baseline, "next");
+                }
                 sceGuScissor(0, 0, 480, 272);
             }
 

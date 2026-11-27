@@ -229,6 +229,43 @@ totp_code(struct OTPKey *key, uint32_t counter, char out[7])
         strcpy(out, "------");
 }
 
+// RFC 6238 appendix B, SHA1, cut to 6 digits: the public seed and four instants with their codes,
+// through the same code function as the real keys. The seed is given as bytes, so Base32 decoding
+// is left to the host tests (in Base32 the secret scanner would flag it).
+int
+totp_selftest(void)
+{
+    static const struct
+    {
+        uint32_t t;
+        const char *code;
+    } vec[] = {{59, "287082"}, {1111111109, "081804"}, {1234567890, "005924"}, {2000000000, "279037"}};
+    char seed[] = "12345678901234567890";
+    struct OTPKey key = {0};
+    key.secret = seed;
+    key.secret_len = 20;
+    key.digits = DEFAULT_DIGITS;
+    key.period = DEFAULT_PERIOD;
+    size_t i;
+    for (i = 0; i < sizeof(vec) / sizeof(vec[0]); i++)
+    {
+        char out[7];
+        totp_code(&key, vec[i].t / TOTP_PERIOD, out);
+        if (strcmp(out, vec[i].code) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+// "UTC-03:00  DST off": the PSP's time zone setting, in minutes from UTC, and its daylight saving
+// setting. The PSP takes both off its local time to get UTC, so if either is wrong, so is every code.
+void
+totp_zone(int minutes, int dst, char *out, size_t size)
+{
+    int m = minutes < 0 ? -minutes : minutes;
+    snprintf(out, size, "UTC%c%02d:%02d  DST %s", minutes < 0 ? '-' : '+', m / 60, m % 60, dst ? "on" : "off");
+}
+
 // Footer text: the UTC time the codes are computed from and the seconds the
 // current code still lasts. Kept short: the PSP screen is 480 px wide. The PSP derives UTC from its local time, time zone
 // and DST setting; if any of them is wrong, this line is where it shows.

@@ -9,7 +9,7 @@ CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 
 LIBDIR =
-LIBS = -lpspgum -lpspgu -lpng -lz -lm
+LIBS = -lpspgum -lpspgu -lpng -lz -lm -lpsputility
 LDFLAGS = 
 
 EXTRA_TARGETS = EBOOT.PBP

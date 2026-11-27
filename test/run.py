@@ -147,6 +147,27 @@ def clock(expect):
     return lines, failures
 
 
+def checks(expect):
+    """Self-test and time zone text; v0.0.1 has neither."""
+    cases = [  # host arguments, right output
+        (["--selftest"], "self-test ok"),
+        (["--zone", "-180", "0"], "UTC-03:00  DST off"),
+        (["--zone", "0", "1"], "UTC+00:00  DST on"),
+        (["--zone", "330", "0"], "UTC+05:30  DST off"),
+        (["--zone", "-210", "1"], "UTC-03:30  DST on"),
+    ]
+    lines, failures = [], 0
+    for args, right in cases:
+        p = subprocess.run([HOST] + args, capture_output=True, env=ENV)
+        out = p.stdout.decode().strip()
+        actual = "ok" if p.returncode == 0 and out == right else "fail"
+        want = "ok" if expect == "fixed" else "fail"
+        match = actual == want
+        failures += not match
+        lines.append(f"{'ok ' if match else 'XX '} {' '.join(args):<16} actual={actual:<5} expected={want:<5} {'' if actual == 'ok' else repr(out)[:60]}")
+    return lines, failures
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--expect", choices=("v0.0.1", "fixed"), default="fixed")
@@ -157,7 +178,7 @@ if __name__ == "__main__":
     else:
         subprocess.run(["make", "-C", HERE], check=True, capture_output=True)
     total = 0
-    for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock)):
+    for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks)):
         ls, fl = f(a.expect)
         print(f"\n{title}  [expect: {a.expect}]")
         print("\n".join(ls))

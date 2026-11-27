@@ -31,6 +31,10 @@ int calcToken(struct OTPKey *key, uint32_t counter);
 int totp_supported(const struct OTPKey *key);
 // 6-digit code for the time step `counter`, or "------" if the key is not SHA1/6/30
 void totp_code(struct OTPKey *key, uint32_t counter, char out[7]);
+// 1 if this build computes the RFC 6238 SHA1 test vectors right, 0 if not
+int totp_selftest(void);
+// "UTC-03:00  DST off" for the header (size >= 24)
+void totp_zone(int minutes, int dst, char *out, size_t size);
 // "UTC YYYY-MM-DD HH:MM:SS  N s" for the footer (size >= 32)
 void totp_clock(time_t now, char *out, size_t size);
 
