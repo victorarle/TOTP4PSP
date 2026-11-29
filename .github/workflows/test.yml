@@ -1,0 +1,12 @@
+# The host tests of totp.c and of tools/otpauth_enc.py (test/run.py), on every push.
+# They use the public RFC 6238 seed only. The PSP build is not made here.
+name: Host tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: python3 test/run.py
