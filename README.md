@@ -65,6 +65,23 @@ otpauth://totp/<name2>?algorithm=SHA1&digits=6&issuer=<issuer2>&period=30&secret
 
 The program only reads `OTPAUTH_KEYS`, so different versions can be installed side by side in different game folders (for example `ms0:/PSP/GAME/TOTP4PSP_V2/`). The XMB title shows the version, for example "TOTP 4 PSP v0.2.0".
 
+## Encrypted key file (not released yet)
+
+`OTPAUTH_KEYS` holds every secret in plain text: whoever gets the memory stick has them all. The program can read an encrypted copy instead, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, made on a computer with `tools/otpauth_enc.py` (Python 3, standard library only). Checked on the host and in PPSSPP so far, not yet on a PSP.
+
+1. Pick the password in a password manager: at least 14 random lowercase letters, or 5 random words. ASCII only, 12 to 64 characters. What protects a copied file is the length of a random password, not the encryption alone: 8 random letters fall in hours.
+2. With the memory stick mounted, encrypt the key file next to itself (the tool asks for the password twice and prints no secret):
+   ```
+   python3 tools/otpauth_enc.py encrypt /Volumes/<stick>/PSP/COMMON/OTPAUTH_KEYS /Volumes/<stick>/PSP/COMMON/OTPAUTH_KEYS.ENC
+   ```
+3. Start the program. If `OTPAUTH_KEYS.ENC` exists, it is the only file read: the PSP's on-screen keyboard asks for the password, "Unlocking..." shows for a moment, and the list comes up with `ENC` in the footer. The password is asked for every time and stored nowhere.
+4. A wrong password, or a file that was changed or damaged (the two cannot be told apart), shows "Locked" and what the attempt cost, for example `10000 iterations, 2.31 s`. Use that time to choose the iteration count: more iterations make each guess at the password slower for an attacker and the wait longer for you. Encrypt again with `--iterations N --force` until the wait is what you accept (about 2 s is a fair choice). The program refuses counts above 200000.
+5. Only when the encrypted file works, remove the plain `OTPAUTH_KEYS` from the stick. Deleting a file on a FAT stick leaves its bytes in place: overwrite the whole stick and format it again, or at least fill its free space once, and mind old backups of it.
+
+`verify` checks a password against a file and prints its SHA-256, to compare with the copy on the stick; `decrypt` writes the plain key file back, readable by its owner only, for adding an account. The tool refuses to read or write inside this repository.
+
+What it does not protect: the PSP while the program is open, a shoulder surfer (the keyboard shows what is typed), a modified `EBOOT.PBP` that records the password, or a weak password. Without `OTPAUTH_KEYS.ENC` the program reads `OTPAUTH_KEYS` exactly as before, and it still never writes to the stick. The file format and the reasoning are in [docs/arquivo-cifrado.md](docs/arquivo-cifrado.md) (in Portuguese): PBKDF2-HMAC-SHA1, an HMAC-SHA1 key stream in counter mode, and an HMAC-SHA1 over the whole file that is checked before anything is decrypted.
+
 ## OTP Parameters
 
 The following fields and parameters are currently supported:
@@ -116,6 +133,7 @@ This builds `test/host` with AddressSanitizer and UndefinedBehaviorSanitizer and
 - the footer text
 - the self-test against the RFC 6238 vectors and the time zone text (v0.3.0)
 - the label with the issuer (v0.3.1)
+- the encrypted key file: PBKDF2 against RFC 6070 and Python's `hashlib`, a file made by `tools/otpauth_enc.py` read back by the C code, a wrong password, the file cut at every length and with one bit changed in every byte, and the tool's own refusals
 
 `python3 test/run.py --host <binary> --expect v0.0.1` runs the same cases against a binary built from the unfixed code and expects exactly the v0.0.1 defects, which shows that the test can see them.
 
@@ -129,7 +147,7 @@ The host test uses the host C library; the PSP uses newlib. It covers the logic,
 source env.sh && sh test/preview.sh
 ```
 
-builds the program with `-DUI_PREVIEW`, runs it in [PPSSPP](https://www.ppsspp.org/) (macOS, 1.19.2) for 20 seconds and prints where the saved screens are. The preview build plays a fixed sequence of Up/Down presses and saves the screen once a second, so the pictures also show that the selection moves. It uses a temporary copy of the tree and a PPSSPP home directory of its own, and a key file made of the public RFC 6238 seed.
+(`ENC=1 sh test/preview.sh` for the encrypted key file: a wrong password, the locked screen, then the right one; the preview has no keyboard) builds the program with `-DUI_PREVIEW`, runs it in [PPSSPP](https://www.ppsspp.org/) (macOS, 1.19.2) for 20 seconds and prints where the saved screens are. The preview build plays a fixed sequence of Up/Down presses and saves the screen once a second, so the pictures also show that the selection moves. It uses a temporary copy of the tree and a PPSSPP home directory of its own, and a key file made of the public RFC 6238 seed.
 
 The regular build does not start in PPSSPP 1.19.2: `flash0:/font` does not open there, and the bundled intraFont cannot read PPSSPP's own fonts. The preview build reads PPSSPP's fonts from the memory stick with the intraFont of the PSPDEV toolchain. Those are not the PSP's fonts, so the preview shows layout and behaviour, not the exact look of the text on a PSP.
 

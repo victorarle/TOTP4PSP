@@ -1,7 +1,7 @@
 #!/bin/sh
 # Look at the screen without a PSP: build with -DUI_PREVIEW and run it in PPSSPP.
 #
-#   source env.sh && sh test/preview.sh
+#   source env.sh && sh test/preview.sh          (ENC=1 sh test/preview.sh: with an encrypted key file)
 #
 # Works in a temporary copy of the tree, so the tracked EBOOT.PBP is not rebuilt, and gives
 # PPSSPP a home directory of its own, so your PPSSPP settings and memory stick are not touched.
@@ -54,6 +54,19 @@ sample=$(head -n 1 "$src/OTPAUTH_KEYS" | sed "s|&issuer=[^&]*||")
     echo "otpauth://hotp/not-totp"
 } >"$card/PSP/COMMON/OTPAUTH_KEYS"
 
+# ENC=1: the same key file encrypted next to it, as while moving to it; the program then reads
+# only the encrypted one. The preview build has no keyboard: it tries a wrong password, shows
+# the locked screen, and then "types" this one.
+if [ "${ENC:-0}" = 1 ]; then
+    python3 - "$src/tools" "$card/PSP/COMMON/OTPAUTH_KEYS" <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import otpauth_enc
+text = open(sys.argv[2], "rb").read()
+open(sys.argv[2] + ".ENC", "wb").write(otpauth_enc.encrypt_bytes(text, b"correct horse battery"))
+EOF
+fi
+
 # The program saves its own framebuffer, which only holds the picture with the software renderer
 printf '[General]\nFirstRun = False\nCheckForNewVersion = False\n[Graphics]\nSoftwareRenderer = True\n' \
     >"$card/PSP/SYSTEM/ppsspp.ini"
@@ -62,4 +75,4 @@ printf '[General]\nFirstRun = False\nCheckForNewVersion = False\n[Graphics]\nSof
 HOME=$work/home perl -e 'alarm shift; exec @ARGV' "$SECONDS_TO_RUN" \
     "$PPSSPP/Contents/MacOS/PPSSPPSDL" --windowed "$card/PSP/GAME/TOTP4PSP/EBOOT.PBP" >"$work/ppsspp.log" 2>&1 || true
 
-ls "$card"/totp4psp-preview-*.png "$card"/totp4psp-slide-*.png
+ls "$card"/totp4psp-*.png

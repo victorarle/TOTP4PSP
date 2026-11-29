@@ -27,7 +27,8 @@
 
 PSP_MODULE_INFO("TOTP", PSP_MODULE_USER, VERS, REVS);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER);
-PSP_HEAP_THRESHOLD_SIZE_KB(0);
+// Memory the heap leaves alone: the system's on-screen keyboard loads its modules into it
+PSP_HEAP_THRESHOLD_SIZE_KB(4096);
 
 #define printf pspDebugScreenPrintf
 
@@ -40,6 +41,20 @@ enum ALGTYPE
 
 
 char otpfile[] = "ms0:/PSP/COMMON/OTPAUTH_KEYS";
+// The same keys encrypted with a password (tools/otpauth_enc.py). If it exists it is the only
+// file read, and the password is asked for with the system's on-screen keyboard.
+char encfile[] = "ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC";
+
+enum LOCK
+{
+    LOCK_NONE,      // no encrypted file: the plain one is read, as ever
+    LOCK_INVALID,   // the encrypted file is not one
+    LOCK_ASK,       // the keyboard is to be opened
+    LOCK_TYPING,    // the keyboard is on screen
+    LOCK_DERIVE,    // a password was typed: "Unlocking..." is shown, then the key is derived
+    LOCK_LOCKED,    // cancelled, or the password was wrong
+    LOCK_OPEN       // the keys came from the encrypted file
+};
 
 // ---- Screen layout (480x272) ----
 // Font scales are for the PSP's own flash0 fonts; the place to tune how the text looks on the device.
@@ -259,6 +274,89 @@ drawBackdrop(float bandY)
     fillRect(0, FOOT_Y, 480, 1, WHITE_A(56), WHITE_A(56));
 }
 
+// ---- Password entry: the system's on-screen keyboard (psputility_osk.h) ----
+// The dialog does not take over the screen: each frame, after this program's own drawing is
+// finished and synced, sceUtilityOskUpdate() draws the keyboard on top (see the main loop).
+#define PASSWORD_MAX 64
+// Letters, digits and symbols only: the password is ASCII. (The PSPSDK sample passes 0, everything.)
+#define OSK_INPUT (PSP_UTILITY_OSK_INPUTTYPE_LATIN_DIGIT | PSP_UTILITY_OSK_INPUTTYPE_LATIN_SYMBOL \
+                 | PSP_UTILITY_OSK_INPUTTYPE_LATIN_LOWERCASE | PSP_UTILITY_OSK_INPUTTYPE_LATIN_UPPERCASE)
+
+static unsigned short oskOut[PASSWORD_MAX + 1];   // one 16-bit unit per character
+static SceUtilityOskData oskData;
+static SceUtilityOskParams oskParams;
+
+// Opens the keyboard; < 0 on error. Filled in as in the PSPSDK sample (samples/utility/osk).
+static int
+oskStart(void)
+{
+    static unsigned short desc[32], empty[1];
+    const char *text = "TOTP4PSP password";
+    int i;
+    for (i = 0; text[i] != '\0'; i++) desc[i] = text[i];
+    memset(oskOut, 0, sizeof(oskOut));
+    memset(&oskData, 0, sizeof(oskData));
+    oskData.language = PSP_UTILITY_OSK_LANGUAGE_DEFAULT;
+    oskData.lines = 1;
+    oskData.unk_24 = 1;
+    oskData.inputtype = OSK_INPUT;
+    oskData.desc = desc;
+    oskData.intext = empty;
+    oskData.outtextlength = PASSWORD_MAX + 1;
+    oskData.outtextlimit = PASSWORD_MAX;
+    oskData.outtext = oskOut;
+    memset(&oskParams, 0, sizeof(oskParams));
+    oskParams.base.size = sizeof(oskParams);
+    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &oskParams.base.language);
+    sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP, &oskParams.base.buttonSwap);
+    oskParams.base.graphicsThread = 17;
+    oskParams.base.accessThread = 19;
+    oskParams.base.fontThread = 18;
+    oskParams.base.soundThread = 16;
+    oskParams.datacount = 1;
+    oskParams.data = &oskData;
+    return sceUtilityOskInitStart(&oskParams);
+}
+
+// What was typed, as ASCII in `out` (PASSWORD_MAX + 1 bytes), once the keyboard has closed.
+// 1: a password; 0: cancelled or nothing typed; -1: it has a character that no password has.
+static int
+oskText(char *out)
+{
+    int i, result = 1;
+    if (oskData.result == PSP_UTILITY_OSK_RESULT_CANCELLED || oskOut[0] == 0)
+        result = 0;
+    for (i = 0; result == 1 && i < PASSWORD_MAX && oskOut[i] != 0; i++)
+    {
+        if (oskOut[i] < 32 || oskOut[i] > 126) result = -1;
+        out[i] = (char)oskOut[i];
+    }
+    out[result == 1 ? i : 0] = '\0';
+    totp_wipe(oskOut, sizeof(oskOut));
+    return result;
+}
+
+// The drawing state this program relies on, as initGraphics() sets it: the keyboard draws
+// with the same graphics engine and may leave it changed
+static void
+restoreGuState(void)
+{
+    sceGuOffset(2048 - (SCREEN_WIDTH / 2), 2048 - (SCREEN_HEIGHT / 2));
+    sceGuViewport(2048, 2048, SCREEN_WIDTH, SCREEN_HEIGHT);
+    sceGuDepthRange(0xc350, 0x2710);
+    sceGuScissor(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuAlphaFunc(GU_GREATER, 0, 0xff);
+    sceGuEnable(GU_ALPHA_TEST);
+    sceGuDepthFunc(GU_GEQUAL);
+    sceGuFrontFace(GU_CW);
+    sceGuShadeModel(GU_SMOOTH);
+    sceGuEnable(GU_CLIP_PLANES);
+    sceGuAmbientColor(0xffffffff);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+}
+
 #ifdef UI_PREVIEW
 // Build with CC="psp-gcc -DUI_PREVIEW" to look at the screen in an emulator (see the README):
 // the fonts are read from ms0:/font and may be missing (shapes only, no text), a fixed
@@ -273,7 +371,11 @@ previewInput(int frame, SceCtrlData *pad)
     if (frame == 60) pad->Buttons = PSP_CTRL_DOWN;                    // one press
     if (frame >= 120 && frame < 240) pad->Buttons = PSP_CTRL_DOWN;    // held: runs to the last key
     if (frame >= 300 && frame < 330) pad->Ly = 0;                     // stick up a little: a few keys back
+    if (frame == 90) pad->Buttons = PSP_CTRL_CROSS;                   // locked screen: try again
 }
+// No keyboard here (the played button presses would not reach it): with an encrypted key
+// file, a wrong password is "typed" first and this one, the one test/preview.sh uses, after it
+#define PREVIEW_PASSWORD "correct horse battery"
 #else
 #define FONT_DIR "flash0:/font"
 #endif
@@ -326,7 +428,17 @@ main(int argc, char **argv)
     uint32_t counter = 0;
 
     printf("Reading OTPauth keys...");
-    struct OTPKey *head = readOTPFile(otpfile);
+    // An encrypted key file, if there is one, is the only one read: the plain one is ignored then
+    size_t encLen = 0;
+    uint8_t *encData = enc_load(encfile, &encLen);
+    int lock = encData == NULL ? LOCK_NONE : enc_check(encData, encLen) == ENC_OK ? LOCK_ASK : LOCK_INVALID;
+    struct OTPKey *head = lock == LOCK_NONE ? readOTPFile(otpfile) : NULL;
+    char password[PASSWORD_MAX + 1] = "";
+    char lockError[48] = "";           // why it is still locked, if the last try failed
+    char lockCost[48] = "";            // what that try cost: "10000 iterations, 2.31 s"
+    int unlockingShown = 0;            // a frame saying "Unlocking..." is on screen
+    int confirmHeld = 0;               // X or O was down in the last frame
+    int guChanged = 0;                 // the keyboard was on screen: set the drawing state again
     // A build that gets the RFC 6238 vectors wrong would show wrong codes that look right: show none
     int selftestOK = totp_selftest();
     // The time zone and daylight saving settings the PSP takes off its local time to get UTC
@@ -342,9 +454,10 @@ main(int argc, char **argv)
     int heldDir = 0;                   // -1 Up, 1 Down, 0 neither
     int heldFrames = 0;                // frames heldDir has lasted
     float nameX = MARGIN;              // intraFont keeps the scroll state of a long name in here
-    // The keys by number, and their codes ("123 456"), computed again when the time step changes
-    struct OTPKey **keys = calloc(num_otp_keys + 1, sizeof(*keys));
-    char (*codes)[8] = calloc(num_otp_keys + 1, sizeof(*codes));
+    // The keys by number, and their codes ("123 456"), computed again when the time step changes.
+    // Filled in the loop: with an encrypted key file the keys only come once it is unlocked.
+    struct OTPKey **keys = NULL;
+    char (*codes)[8] = NULL;
     time_t ringNow = 0;                // the second the ring last saw
     SceInt64 secondStart = -1;         // system time, in microseconds, when it began
     float shownLeft = -1;              // seconds left as the ring draws them: slides towards the real value
@@ -352,9 +465,7 @@ main(int argc, char **argv)
     int battery = -1, batteryLow = 0;  // charge in percent, read once a second; -1: none or unknown
     time_t batteryAt = -1;
     char nextCode[8] = "";             // the selected key's next code, in the last seconds of the current one
-    if (keys == NULL || codes == NULL) sceKernelExitGame();
     struct OTPKey *key;
-    for (i = 0, key = head; key != NULL; key = key->next) keys[i++] = key;
     uint32_t codesCounter = 0;
     int codesValid = 0;
     for (i = 0; i < 16; i++) digitClut[i] = WHITE_A(i * 17);
@@ -365,6 +476,20 @@ main(int argc, char **argv)
     {
         // Must be called before any of the intraFont functions
         guStart();
+        // While the keyboard is up it draws after every frame of ours, and once more as it closes
+        if (guChanged || lock == LOCK_TYPING)
+        {
+            restoreGuState();
+            guChanged = 0;
+        }
+        if (keys == NULL)
+        {
+            keys = calloc(num_otp_keys + 1, sizeof(*keys));
+            codes = calloc(num_otp_keys + 1, sizeof(*codes));
+            if (keys == NULL || codes == NULL) sceKernelExitGame();
+            for (i = 0, key = head; key != NULL; key = key->next) keys[i++] = key;
+            codesValid = 0;
+        }
 
         time_t now = 0;
         sceKernelLibcTime(&now);
@@ -398,6 +523,28 @@ main(int argc, char **argv)
         static int frame = 0;
         previewInput(frame++, &buttonInput);
 #endif
+        // Locked: X or O opens the keyboard again (whichever of them confirms on this PSP)
+        int confirm = (buttonInput.Buttons & (PSP_CTRL_CROSS | PSP_CTRL_CIRCLE)) != 0;
+        if (lock == LOCK_LOCKED && confirm && !confirmHeld) lock = LOCK_ASK;
+        confirmHeld = confirm;
+        if (lock == LOCK_ASK)
+        {
+            lockError[0] = lockCost[0] = '\0';
+#ifdef UI_PREVIEW
+            static int tries = 0;
+            strcpy(password, tries++ == 0 ? "not the password" : PREVIEW_PASSWORD);
+            lock = LOCK_DERIVE;
+#else
+            int started = oskStart();
+            lock = LOCK_TYPING;
+            if (started < 0)
+            {
+                snprintf(lockError, sizeof(lockError), "Keyboard failed: 0x%08X", (unsigned int)started);
+                lock = LOCK_LOCKED;
+            }
+#endif
+        }
+
         int down = (buttonInput.Buttons & PSP_CTRL_DOWN) || buttonInput.Ly > 128 + STICK_DEADZONE;
         int up = (buttonInput.Buttons & PSP_CTRL_UP) || buttonInput.Ly < 128 - STICK_DEADZONE;
         int dir = down - up;
@@ -560,17 +707,44 @@ main(int argc, char **argv)
         }
 
         // Tell the user why the list is empty instead of a blank screen
-        if (head == NULL)
+        if (head == NULL && lock != LOCK_TYPING)
         {
             intraFontSetStyle(ltn[0], NB_SCALE, WHITE_A(255), SHADOW, 0.f, 0);
-            intraFontPrint(ltn[0], MARGIN, bandY + 34, "No keys found in");
-            intraFontPrint(ltn[0], MARGIN, bandY + 58, otpfile);
+            if (lock == LOCK_INVALID)
+            {
+                intraFontPrint(ltn[0], MARGIN, bandY + 34, "Not a valid encrypted key file:");
+                intraFontPrint(ltn[0], MARGIN, bandY + 58, encfile);
+            }
+            else if (lock == LOCK_DERIVE)
+            {
+                intraFontPrint(ltn[0], MARGIN, bandY + 46, "Unlocking...");
+                unlockingShown = 1;
+            }
+            else if (lock == LOCK_LOCKED)
+            {
+                // The password is not known to be wrong: a damaged file fails the same check
+                intraFontPrint(ltn[0], MARGIN, bandY + 34, "Locked");
+                intraFontSetStyle(ltn[0], NB_SCALE, AMBER, SHADOW, 0.f, 0);
+                intraFontPrint(ltn[0], MARGIN, bandY + 58, lockError);
+                intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, 0);
+                intraFontPrint(ltn[8], MARGIN, bandY + BAND_H + 22, lockCost);
+                intraFontSetStyle(ltn[0], NB_SCALE, WHITE_A(255), SHADOW, 0.f, 0);
+                intraFontPrint(ltn[0], MARGIN, bandY + BAND_H + 50,
+                               lockError[0] != '\0' ? "Press X or O to try again" : "Press X or O to enter the password");
+            }
+            else if (lock != LOCK_ASK)
+            {
+                intraFontPrint(ltn[0], MARGIN, bandY + 34, "No keys found in");
+                intraFontPrint(ltn[0], MARGIN, bandY + 58, lock == LOCK_OPEN ? encfile : otpfile);
+            }
         }
 
         // Footer: the UTC time in use, to compare with a trusted clock; skipped lines; the version
         char clock[48];
         char skipmsg[48] = "";
         totp_clock(now, clock, sizeof(clock));
+        // "ENC": the keys on screen came from the encrypted file
+        const char *version = lock == LOCK_OPEN ? "ENC  v" VERSION : "v" VERSION;
         char *seconds = strstr(clock, "  ");   // drop the seconds left: the ring shows them
         if (seconds != NULL) *seconds = '\0';
         int clockWrong = now < CLOCK_PLAUSIBLE;
@@ -582,7 +756,7 @@ main(int argc, char **argv)
         const float gap = 14;
         intraFontSetStyle(ltn[8], footScale, WHITE_A(255), SHADOW, 0.f, 0);
         float footWidth = intraFontMeasureText(ltn[8], clock) + gap + intraFontMeasureText(ltn[8], skipmsg)
-                        + gap + intraFontMeasureText(ltn[8], "v" VERSION);
+                        + gap + intraFontMeasureText(ltn[8], version);
         float maxWidth = 480 - 2 * MARGIN;
         if (footWidth > maxWidth) footScale *= maxWidth / footWidth;
         intraFontSetStyle(ltn[8], footScale, clockWrong ? AMBER : WHITE_A(255), SHADOW, 0.f, 0);
@@ -590,15 +764,68 @@ main(int argc, char **argv)
         intraFontSetStyle(ltn[8], footScale, AMBER, SHADOW, 0.f, 0);
         intraFontPrint(ltn[8], x + gap, FOOT_Y + 16, skipmsg);
         intraFontSetStyle(ltn[8], footScale, WHITE_A(255), SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
-        intraFontPrint(ltn[8], 480 - MARGIN, FOOT_Y + 16, "v" VERSION);
+        intraFontPrint(ltn[8], 480 - MARGIN, FOOT_Y + 16, version);
 
         // End drawing
         sceGuFinish();
         sceGuSync(0,0);
-        
+
+#ifndef UI_PREVIEW
+        // The keyboard draws itself over the finished frame, and tells when it has closed
+        if (lock == LOCK_TYPING)
+        {
+            int status = sceUtilityOskGetStatus();
+            if (status == PSP_UTILITY_DIALOG_VISIBLE)
+                sceUtilityOskUpdate(1);
+            else if (status == PSP_UTILITY_DIALOG_QUIT)
+                sceUtilityOskShutdownStart();
+            else if (status == PSP_UTILITY_DIALOG_NONE)
+            {
+                int typed = oskText(password);
+                lock = typed == 1 ? LOCK_DERIVE : LOCK_LOCKED;
+                if (typed < 0) strcpy(lockError, "Wrong password or damaged file");
+                guChanged = 1;
+            }
+        }
+#endif
+
         // // Swap buffers
         sceDisplayWaitVblankStart();
         flipScreen();
+
+        // With "Unlocking..." on screen: derive the key, which takes a second or two and cannot
+        // be interrupted, check the file with it and, if that is right, read the keys out of it
+        if (lock == LOCK_DERIVE && unlockingShown)
+        {
+#ifdef UI_PREVIEW
+            saveImage("ms0:/totp4psp-unlocking.png", getVramDisplayBuffer(), SCREEN_WIDTH, SCREEN_HEIGHT, PSP_LINE_SIZE, 0);
+#endif
+            SceKernelTimeval t0 = {0}, t1 = {0};
+            sceKernelLibcGettimeofday(&t0, NULL);
+            int opened = enc_open(encData, encLen, password, strlen(password));
+            sceKernelLibcGettimeofday(&t1, NULL);
+            totp_wipe(password, sizeof(password));
+            unlockingShown = 0;
+            if (opened == ENC_OK)
+            {
+                head = readOTPText((char *)encData + ENC_HEADER, encLen - ENC_HEADER - ENC_TAG);
+                totp_wipe(encData, encLen);
+                free(encData);
+                encData = NULL;
+                free(keys);
+                free(codes);
+                keys = NULL;               // listed again at the next frame
+                lock = LOCK_OPEN;
+            }
+            else
+            {
+                // The time taken is what the iteration count is chosen by (see the README)
+                strcpy(lockError, "Wrong password or damaged file");
+                snprintf(lockCost, sizeof(lockCost), "%lu iterations, %.2f s", (unsigned long)enc_iterations(encData),
+                         (t1.tv_sec + t1.tv_usec / 1000000.0) - (t0.tv_sec + t0.tv_usec / 1000000.0));   // unsigned fields
+                lock = LOCK_LOCKED;
+            }
+        }
 #ifdef UI_PREVIEW
         if (frame % 60 == 59 && frame < 420)
         {

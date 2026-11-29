@@ -7,11 +7,14 @@
 Public secrets only (the RFC 6238 seed). Exits 0 if the result matches what
 the chosen mode expects.
 """
-import argparse, base64, hashlib, hmac, os, struct, subprocess, sys, tempfile
+import argparse, base64, contextlib, hashlib, hmac, io, os, re, struct, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from gen_vectors import RFC, totp  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import otpauth_enc as enc  # noqa: E402
 
 HOST = os.path.join(HERE, "host")
 ENV = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
@@ -193,6 +196,154 @@ def labels(expect):
     return lines, failures
 
 
+PASSWORD = "correct horse battery"   # for the encrypted test files, which hold the RFC 6238 seed
+BAD_FILE, BAD_MAC = "not a valid file\n", "wrong password or damaged file\n"
+
+
+def run_enc(file, password=PASSWORD, t=59):
+    """Run the host binary on an encrypted key file (None: no file); returns its output, or 'crash: ...'."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "OTPAUTH_KEYS.ENC")
+        if file is not None:
+            open(path, "wb").write(file)
+        try:
+            p = subprocess.run([HOST, "--enc", path, password, str(t)], capture_output=True, env=ENV, timeout=60)
+        except subprocess.TimeoutExpired:
+            return "crash: hang"
+    if p.returncode != 0:
+        return "crash: " + next((l for l in p.stderr.decode(errors="replace").splitlines() if "Sanitizer" in l or "runtime error" in l), f"rc={p.returncode}")[:70]
+    return p.stdout.decode()
+
+
+def encrypted(expect):
+    """OTPAUTH_KEYS.ENC: the C code against the Mac tool and against changed files; v0.0.1 has none of it."""
+    with ThreadPoolExecutor(8) as pool:   # hundreds of runs of the host binary
+        many = lambda files: list(pool.map(run_enc, files))
+        results = []   # name, True if right, detail when wrong
+
+        # PBKDF2-HMAC-SHA1: RFC 6070 (20 bytes or the start of them; not the 16777216 iterations one), then hashlib
+        rfc6070 = [
+            (b"password", b"salt", 1, "0c60c80f961f0e71f3a9b524af6012062fe037a6"),
+            (b"password", b"salt", 2, "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957"),
+            (b"password", b"salt", 4096, "4b007901b765489abead49d926f721d065a429c1"),
+            (b"passwordPASSWORDpassword", b"saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, "3d2eec4fe41c849b80c8d83662c0e44a8b291a96"),
+            (b"pass\0word", b"sa\0lt", 4096, "56fa6aa75548099dcc37d7f03425e0c3"),
+        ]
+        others = [(b"", b"salt", 3), (b"k" * 64, b"s" * 16, 5), (b"k" * 65, b"s" * 16, 5), (bytes(range(200)), bytes(16), 1000)]
+        for name, cases in (("PBKDF2: RFC 6070", rfc6070), ("PBKDF2: hashlib", [c + (hashlib.pbkdf2_hmac("sha1", *c, 20).hex(),) for c in others])):
+            wrong = []
+            for pw, salt, n, right in cases:
+                p = subprocess.run([HOST, "--pbkdf2", pw.hex(), salt.hex(), str(n)], capture_output=True, env=ENV)
+                if p.returncode != 0 or not p.stdout.decode().strip().startswith(right):
+                    wrong.append(f"{n} iterations")
+            results.append((name, not wrong, ", ".join(wrong)))
+
+        # A key file with good, unsupported and unusable lines, read the same from text and from its encrypted form
+        text = b"".join([URI.format(n="One", s=B32).encode() + b"\n", b"not a key\n\n", URI.format(n="Two%20%C3%A9", s=B32).encode() + b"\r\n",
+                         URI.format(n="Old", s=B32).replace("SHA1", "SHA256").encode() + b"\n", URI.format(n="Last", s=B32).encode()])
+        plain = run(text)[1]
+        file = enc.encrypt_bytes(text, PASSWORD.encode(), 3, bytes(range(16)))
+        out = run_enc(file)
+        results.append(("round trip", out == plain and out.startswith("One 287082\nTwo \u00e9 287082\nOld ------\n"), repr(out)))
+        results.append(("tool decrypts it back", enc.decrypt_bytes(file, PASSWORD.encode()) == text, ""))
+        long = text * 40   # many key stream blocks
+        results.append(("long file", run_enc(enc.encrypt_bytes(long, PASSWORD.encode(), 2)) == run(long)[1], ""))
+        # The format must not drift on both sides at once: a fixed file has a fixed hash
+        digest = hashlib.sha256(file).hexdigest()
+        results.append(("known answer", digest == "b9962ecb14ae4f4bfe04bbadb7bd064262889e9c25f9794f7f26c01cb58d4dc7", digest))
+        results.append(("empty text", run_enc(enc.encrypt_bytes(b"", PASSWORD.encode(), 2)) == "", ""))
+        results.append(("no file", run_enc(None) == "no file\n", ""))
+
+        out = run_enc(file, "wrong password")
+        results.append(("wrong password", out == BAD_MAC, repr(out)))
+        out = run_enc(file, "")
+        results.append(("empty password", out == BAD_MAC, repr(out)))
+
+        # Cut anywhere: never read as a key file, never past the end of the buffer.
+        # (A one-line file from here on: every case is a run of the host binary.)
+        file = enc.encrypt_bytes(URI.format(n="One", s=B32).encode() + b"\n", PASSWORD.encode(), 3)
+        outs = many([file[:n] for n in range(len(file))])
+        wrong = [n for n, o in enumerate(outs) if o != (BAD_FILE if n < 48 else BAD_MAC)]
+        results.append((f"cut at each of {len(file)} sizes", not wrong, f"sizes {wrong[:5]}: {outs[wrong[0]]!r}" if wrong else ""))
+        results.append(("bytes added", set(many([file + b"\0", file + file[-20:], file + file])) == {BAD_MAC}, ""))
+        results.append(("empty file", run_enc(b"") == BAD_FILE, ""))
+        results.append(("larger than the limit", run_enc(enc.MAGIC + (3).to_bytes(4, "big") + bytes(enc.HEADER + enc.MAX_TEXT + enc.TAG - 11)) == BAD_FILE, ""))
+
+        # One bit changed in every byte, field by field
+        def flipped(n):
+            return file[:n] + bytes([file[n] ^ (1 << n % 8)]) + file[n + 1:]
+        outs = many([flipped(n) for n in range(len(file))])
+        for name, first, last, right in (("signature and version", 0, 8, {BAD_FILE}), ("iterations", 8, 12, {BAD_FILE, BAD_MAC}),
+                                         ("salt", 12, 28, {BAD_MAC}), ("encrypted text", 28, len(file) - 20, {BAD_MAC}),
+                                         ("MAC", len(file) - 20, len(file), {BAD_MAC})):
+            wrong = [n for n in range(first, last) if outs[n] not in right]
+            results.append((f"bit changed: {name}", not wrong, f"bytes {wrong[:5]}: {outs[wrong[0]]!r}" if wrong else ""))
+        # An iteration count that would take hours is refused, not tried
+        huge = file[:8] + (enc.MAX_ITERATIONS + 1).to_bytes(4, "big") + file[12:]
+        results.append(("too many iterations", set(many([huge, file[:8] + b"\xff" * 4 + file[12:], file[:8] + bytes(4) + file[12:]])) == {BAD_FILE}, ""))
+
+    lines, failures = [], 0
+    for name, right, detail in results:
+        actual = "ok" if right else "fail"
+        want = "ok" if expect == "fixed" else "fail"
+        match = actual == want
+        failures += not match
+        lines.append(f"{'ok ' if match else 'XX '} {name:<34} actual={actual:<5} expected={want:<5} {'' if right else detail[:70]}")
+    return lines, failures
+
+
+def tool(expect):
+    """tools/otpauth_enc.py from its command line; nothing here depends on the C code."""
+    text = URI.format(n="One", s=B32).encode() + b"\nnot a key\n"
+    good = "a password of twenty"
+
+    def cli(args, *answers):
+        """Returns (exit: None or the message, stdout)."""
+        replies, out = list(answers), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                enc.main(args, ask=lambda prompt: replies.pop(0))
+        except SystemExit as e:
+            return str(e.code), out.getvalue()
+        return None, out.getvalue()
+
+    results = []
+    with tempfile.TemporaryDirectory() as d:
+        src, dst, back = (os.path.join(d, n) for n in ("OTPAUTH_KEYS", "OTPAUTH_KEYS.ENC", "back"))
+        open(src, "wb").write(text)
+        err, out = cli(["encrypt", src, dst, "--iterations", "2"], good, good)
+        results.append(("encrypt", err is None and "1 otpauth://totp/ line(s), 1 other" in out and hashlib.sha256(open(dst, "rb").read()).hexdigest() in out, f"{err} {out}"))
+        results.append(("prints no key", B32 not in out and "One" not in out, out))
+        first = open(dst, "rb").read()
+        err, out = cli(["encrypt", src, dst, "--iterations", "2"], good, good)
+        results.append(("output exists: refused", err is not None and open(dst, "rb").read() == first, str(err)))
+        err, out = cli(["encrypt", src, dst, "--iterations", "2", "--force"], good, good)
+        second = open(dst, "rb").read()
+        results.append(("new salt every time", err is None and first != second and first[12:28] != second[12:28], str(err)))
+        err, out = cli(["verify", dst], good)
+        results.append(("verify", err is None and "2 iterations" in out and B32 not in out, f"{err} {out}"))
+        err, out = cli(["verify", dst], "another password!!")
+        results.append(("verify, wrong password", err == "wrong password or damaged file", str(err)))
+        err, out = cli(["decrypt", dst, back], good)
+        results.append(("decrypt", err is None and open(back, "rb").read() == text and B32 not in out and os.stat(back).st_mode & 0o777 == 0o600, f"{err} {out}"))
+        for name, answers in (("11 characters", ["elevenchars"] * 2), ("65 characters", ["x" * 65] * 2), ("not ASCII", ["senha com acentua\u00e7\u00e3o"] * 2),
+                              ("control character", ["a tab\there, twenty"] * 2), ("typed differently", [good, good + "."])):
+            err, out = cli(["encrypt", src, os.path.join(d, "no")], *answers)
+            results.append((f"password refused: {name}", err is not None and not os.path.exists(os.path.join(d, "no")), str(err)))
+        inside = os.path.join(HERE, "..", "OTPAUTH_KEYS")
+        refused = [cli(a, good, good)[0] for a in (["encrypt", inside, os.path.join(d, "no")], ["encrypt", src, inside + ".ENC"],
+                                                     ["verify", inside], ["decrypt", dst, os.path.join(HERE, "no")])]
+        results.append(("files in the repository refused", all(r is not None and "repository" in r for r in refused)
+                        and not os.path.exists(inside + ".ENC") and not os.path.exists(os.path.join(HERE, "no")), str(refused)))
+        open(src, "wb").write(bytes(enc.MAX_TEXT + 1))
+        results.append(("key file too large: refused", cli(["encrypt", src, os.path.join(d, "no")], good, good)[0] is not None, ""))
+    limit = re.search(r"#define ENC_MAX_ITERATIONS (\d+)", open(os.path.join(HERE, "..", "totp.h")).read())
+    results.append(("same iteration limit as totp.h", limit is not None and int(limit.group(1)) == enc.MAX_ITERATIONS, ""))
+
+    lines = [f"{'ok ' if right else 'XX '} {name:<34} {'' if right else detail[:80]}" for name, right, detail in results]
+    return lines, sum(not right for _, right, _ in results)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--expect", choices=("v0.0.1", "fixed"), default="fixed")
@@ -203,7 +354,8 @@ if __name__ == "__main__":
     else:
         subprocess.run(["make", "-C", HERE], check=True, capture_output=True)
     total = 0
-    for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks), ("Issuer in the label", labels)):
+    for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks), ("Issuer in the label", labels),
+                     ("Encrypted key file", encrypted), ("Mac tool (tools/otpauth_enc.py)", tool)):
         ls, fl = f(a.expect)
         print(f"\n{title}  [expect: {a.expect}]")
         print("\n".join(ls))

@@ -10,6 +10,7 @@
 
 #include "totp.h"
 #include "hmac-sha1/src/hmac/hmac.h"
+#include "hmac-sha1/src/sha/sha.h"
 #include "base32/base32.h"
 
 int num_otp_keys = 0;
@@ -135,14 +136,14 @@ parseOTPLine(char *line)
     return key;
 }
 
-struct OTPKey *
-readOTPFile(char *filePath)
+// The keys of an open key file, in order; closes it. NULL (no keys) when it could not be opened.
+static struct OTPKey *
+readOTPStream(FILE *filePointer)
 {
     struct OTPKey *head = NULL;
     struct OTPKey **cur = &head;
 
     char buffer[2048];
-    FILE *filePointer = fopen(filePath, "r");
     if (filePointer == NULL)
         return NULL;
 
@@ -174,6 +175,187 @@ readOTPFile(char *filePath)
 
     fclose(filePointer);
     return head;
+}
+
+struct OTPKey *
+readOTPFile(char *filePath)
+{
+    return readOTPStream(fopen(filePath, "r"));
+}
+
+// The same lines from memory: what an encrypted key file holds once opened
+struct OTPKey *
+readOTPText(char *text, size_t len)
+{
+    return len == 0 ? NULL : readOTPStream(fmemopen(text, len, "r"));
+}
+
+// ---- Encrypted key file (OTPAUTH_KEYS.ENC). The format is in docs/arquivo-cifrado.md ----
+//
+//   0  "TOTPENC" and the version byte 1       28      the text of a key file, encrypted
+//   8  PBKDF2 iterations, 32 bits big-endian  28 + n  HMAC-SHA1 of everything before it
+//  12  salt, 16 bytes
+//
+//   MK = PBKDF2-HMAC-SHA1(password, salt, iterations, 20 bytes)
+//   K_enc = HMAC-SHA1(MK, "TOTP4PSP enc"), K_mac = HMAC-SHA1(MK, "TOTP4PSP mac")
+//   key stream = HMAC-SHA1(K_enc, 0) | HMAC-SHA1(K_enc, 1) | ...   (counter: 32 bits big-endian)
+
+static const uint8_t ENC_MAGIC[8] = {'T', 'O', 'T', 'P', 'E', 'N', 'C', 1};
+#define ENC_SALT_AT 12
+#define ENC_SALT 16
+
+// Zero memory that held a password or a key, in a way the compiler may not drop
+void
+totp_wipe(void *p, size_t n)
+{
+    volatile uint8_t *v = p;
+    while (n--)
+        *v++ = 0;
+}
+
+// HMAC-SHA1 with the two key blocks already hashed: PBKDF2 runs the same key thousands of
+// times, and starting from these states costs 2 SHA-1 blocks a call where hmac_sha1() costs 4
+typedef struct
+{
+    SHA1_CTX in, out;
+} HmacKey;
+
+static void
+hmacKey(HmacKey *h, const uint8_t *key, size_t len)
+{
+    uint8_t k[64] = {0}, pad[64];
+    int i;
+    if (len > sizeof(k))
+    {
+        SHA1_CTX c;
+        SHA1_Init(&c);
+        SHA1_Update(&c, key, len);
+        SHA1_Final(k, &c);
+    }
+    else
+        memcpy(k, key, len);
+    for (i = 0; i < 64; i++) pad[i] = k[i] ^ 0x36;
+    SHA1_Init(&h->in);
+    SHA1_Update(&h->in, pad, 64);
+    for (i = 0; i < 64; i++) pad[i] = k[i] ^ 0x5c;
+    SHA1_Init(&h->out);
+    SHA1_Update(&h->out, pad, 64);
+    totp_wipe(k, sizeof(k));
+    totp_wipe(pad, sizeof(pad));
+}
+
+// HMAC of `a` followed by `b` (b may be empty). `out` may be `a`.
+static void
+hmacRun(const HmacKey *h, const void *a, size_t alen, const void *b, size_t blen, uint8_t out[20])
+{
+    SHA1_CTX c = h->in;
+    SHA1_Update(&c, a, alen);
+    if (blen > 0) SHA1_Update(&c, b, blen);
+    SHA1_Final(out, &c);
+    c = h->out;
+    SHA1_Update(&c, out, 20);
+    SHA1_Final(out, &c);
+}
+
+// RFC 8018 PBKDF2 with HMAC-SHA1, first block only (20 bytes): a longer output would cost
+// this side twice and an attacker, who needs one block, once
+void
+pbkdf2_hmac_sha1(const uint8_t *password, size_t passwordLen, const uint8_t *salt, size_t saltLen,
+                 uint32_t iterations, uint8_t out[20])
+{
+    static const uint8_t blockOne[4] = {0, 0, 0, 1};
+    HmacKey h;
+    uint8_t u[20];
+    uint32_t i;
+    int j;
+    hmacKey(&h, password, passwordLen);
+    hmacRun(&h, salt, saltLen, blockOne, sizeof(blockOne), u);
+    memcpy(out, u, 20);
+    for (i = 1; i < iterations; i++)
+    {
+        hmacRun(&h, u, 20, NULL, 0, u);
+        for (j = 0; j < 20; j++) out[j] ^= u[j];
+    }
+    totp_wipe(&h, sizeof(h));
+    totp_wipe(u, sizeof(u));
+}
+
+uint32_t
+enc_iterations(const uint8_t *file)
+{
+    return (uint32_t)file[8] << 24 | (uint32_t)file[9] << 16 | (uint32_t)file[10] << 8 | file[11];
+}
+
+// What can be told without the password: size, signature, version, a sane iteration count
+int
+enc_check(const uint8_t *file, size_t len)
+{
+    if (len < ENC_HEADER + ENC_TAG || len > ENC_MAX_FILE || memcmp(file, ENC_MAGIC, sizeof(ENC_MAGIC)) != 0)
+        return ENC_BAD_FILE;
+    uint32_t iterations = enc_iterations(file);
+    return (iterations < 1 || iterations > ENC_MAX_ITERATIONS) ? ENC_BAD_FILE : ENC_OK;
+}
+
+// The whole file in memory (free() it), or NULL if it cannot be opened. One byte past
+// ENC_MAX_FILE is read at most, so that a file that is too large fails enc_check().
+uint8_t *
+enc_load(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+        return NULL;
+    uint8_t *file = malloc(ENC_MAX_FILE + 1);
+    if (file != NULL)
+        *len = fread(file, 1, ENC_MAX_FILE + 1, f);
+    fclose(f);
+    return file;
+}
+
+// Checks the password against the file and, only if the MAC is right, decrypts in place:
+// the text is then the len - ENC_HEADER - ENC_TAG bytes at file + ENC_HEADER.
+// ENC_BAD_MAC is a wrong password or a changed file; the two cannot be told apart.
+int
+enc_open(uint8_t *file, size_t len, const char *password, size_t passwordLen)
+{
+    if (enc_check(file, len) != ENC_OK)
+        return ENC_BAD_FILE;
+
+    HmacKey h;
+    uint8_t mk[20], kEnc[20], kMac[20], tag[20], block[20] = {0};
+    size_t macAt = len - ENC_TAG, i;
+    pbkdf2_hmac_sha1((const uint8_t *)password, passwordLen, file + ENC_SALT_AT, ENC_SALT, enc_iterations(file), mk);
+    hmacKey(&h, mk, sizeof(mk));
+    hmacRun(&h, "TOTP4PSP enc", 12, NULL, 0, kEnc);
+    hmacRun(&h, "TOTP4PSP mac", 12, NULL, 0, kMac);
+
+    // Constant time: no early exit at the first byte that differs
+    hmacKey(&h, kMac, sizeof(kMac));
+    hmacRun(&h, file, macAt, NULL, 0, tag);
+    uint8_t diff = 0;
+    for (i = 0; i < ENC_TAG; i++) diff |= tag[i] ^ file[macAt + i];
+
+    if (diff == 0)
+    {
+        hmacKey(&h, kEnc, sizeof(kEnc));
+        for (i = 0; i < macAt - ENC_HEADER; i++)
+        {
+            if (i % 20 == 0)
+            {
+                uint32_t n = i / 20;
+                uint8_t counter[4] = {n >> 24, n >> 16, n >> 8, n};
+                hmacRun(&h, counter, sizeof(counter), NULL, 0, block);
+            }
+            file[ENC_HEADER + i] ^= block[i % 20];
+        }
+    }
+
+    totp_wipe(&h, sizeof(h));
+    totp_wipe(mk, sizeof(mk));
+    totp_wipe(kEnc, sizeof(kEnc));
+    totp_wipe(kMac, sizeof(kMac));
+    totp_wipe(tag, sizeof(tag));
+    totp_wipe(block, sizeof(block));
+    return diff == 0 ? ENC_OK : ENC_BAD_MAC;
 }
 
 // Last 6 decimal digits; 6 is the only length supported (see totp_supported)

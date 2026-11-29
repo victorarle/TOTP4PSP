@@ -26,6 +26,31 @@ extern int num_otp_keys;
 extern int num_skipped_lines;  // lines of the key file that were not usable
 
 struct OTPKey *readOTPFile(char *filePath);
+// The same from the text of a key file in memory
+struct OTPKey *readOTPText(char *text, size_t len);
+
+// ---- Encrypted key file, OTPAUTH_KEYS.ENC (see docs/arquivo-cifrado.md) ----
+#define ENC_HEADER 28              // signature, version, iterations, salt
+#define ENC_TAG 20                 // HMAC-SHA1 at the end
+#define ENC_MAX_TEXT 65536         // largest key file text it may hold
+#define ENC_MAX_FILE (ENC_HEADER + ENC_MAX_TEXT + ENC_TAG)
+// A changed header must not keep the PSP busy for hours: about 10 times the count in use
+#define ENC_MAX_ITERATIONS 200000
+enum { ENC_OK = 0, ENC_BAD_FILE, ENC_BAD_MAC };
+
+// Zero memory that held a password or a key
+void totp_wipe(void *p, size_t n);
+void pbkdf2_hmac_sha1(const uint8_t *password, size_t passwordLen, const uint8_t *salt, size_t saltLen,
+                      uint32_t iterations, uint8_t out[20]);
+// The file in memory (free() it) and its size; NULL if it cannot be opened
+uint8_t *enc_load(const char *path, size_t *len);
+// ENC_OK if it looks like an encrypted key file, ENC_BAD_FILE if not; needs no password
+int enc_check(const uint8_t *file, size_t len);
+// Iteration count in the header of a file that passed enc_check()
+uint32_t enc_iterations(const uint8_t *file);
+// ENC_OK: the password is right and the text is now at file + ENC_HEADER, len - ENC_HEADER - ENC_TAG
+// bytes of it. ENC_BAD_MAC: wrong password or changed file, nothing decrypted.
+int enc_open(uint8_t *file, size_t len, const char *password, size_t passwordLen);
 uint32_t mod_hotp(uint32_t bin_code);
 int calcToken(struct OTPKey *key, uint32_t counter);
 int totp_supported(const struct OTPKey *key);
