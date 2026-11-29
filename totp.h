@@ -28,6 +28,8 @@ extern int num_skipped_lines;  // lines of the key file that were not usable
 struct OTPKey *readOTPFile(char *filePath);
 // The same from the text of a key file in memory
 struct OTPKey *readOTPText(char *text, size_t len);
+// Wipes the secrets and frees the list; both counts above go back to 0
+void totp_free(struct OTPKey *head);
 
 // ---- Encrypted key file, OTPAUTH_KEYS.ENC (see docs/arquivo-cifrado.md) ----
 #define ENC_HEADER 28              // signature, version, iterations, salt

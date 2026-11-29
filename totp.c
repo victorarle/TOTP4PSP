@@ -190,6 +190,25 @@ readOTPText(char *text, size_t len)
     return len == 0 ? NULL : readOTPStream(fmemopen(text, len, "r"));
 }
 
+// Locking again: nothing of the keys may stay in memory, and the next read counts from 0
+void
+totp_free(struct OTPKey *head)
+{
+    while (head != NULL)
+    {
+        struct OTPKey *next = head->next;
+        totp_wipe(head->secret, head->secret_len);
+        free(head->secret);
+        free(head->name);
+        free(head->issuer);
+        free(head->algorithm);
+        free(head);
+        head = next;
+    }
+    num_otp_keys = 0;
+    num_skipped_lines = 0;
+}
+
 // ---- Encrypted key file (OTPAUTH_KEYS.ENC). The format is in docs/arquivo-cifrado.md ----
 //
 //   0  "TOTPENC" and the version byte 1       28      the text of a key file, encrypted

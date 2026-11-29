@@ -252,6 +252,9 @@ def encrypted(expect):
         digest = hashlib.sha256(file).hexdigest()
         results.append(("known answer", digest == "b9962ecb14ae4f4bfe04bbadb7bd064262889e9c25f9794f7f26c01cb58d4dc7", digest))
         results.append(("empty text", run_enc(enc.encrypt_bytes(b"", PASSWORD.encode(), 2)) == "", ""))
+        # Locking again frees the keys and reads them anew: the counts must not add up
+        out = run(text, mode="--reread")
+        results.append(("locked again: keys freed, counts reset", out == ("ok", "4 keys, 1 skipped; 4 keys, 1 skipped\n0 keys, 0 skipped\n"), repr(out)))
         results.append(("no file", run_enc(None) == "no file\n", ""))
 
         out = run_enc(file, "wrong password")
@@ -335,6 +338,17 @@ def tool(expect):
                                                      ["verify", inside], ["decrypt", dst, os.path.join(HERE, "no")])]
         results.append(("files in the repository refused", all(r is not None and "repository" in r for r in refused)
                         and not os.path.exists(inside + ".ENC") and not os.path.exists(os.path.join(HERE, "no")), str(refused)))
+        # add: one more line, typed at a prompt; same password and iterations, new salt, nothing else on disk
+        before, line = open(dst, "rb").read(), URI.format(n="Two", s=B32)
+        err, out = cli(["add", dst], good, "  " + line + "\n")
+        after = open(dst, "rb").read()
+        results.append(("add", err is None and enc.decrypt_bytes(after, good.encode()) == text + line.encode() + b"\n"
+                        and after[8:12] == before[8:12] and after[12:28] != before[12:28] and "2 otpauth://totp/ line(s), 1 other" in out
+                        and B32 not in out and sorted(os.listdir(d)) == ["OTPAUTH_KEYS", "OTPAUTH_KEYS.ENC", "back"], f"{err} {out}"))
+        refused = [cli(["add", dst], *answers)[0] for answers in (
+            ["another password!!", line], [good, line], [good, "otpauth://hotp/x?secret=" + B32], [good, "otpauth://totp/x?issuer=T"],
+            [good, "otpauth://totp/x?secret=not base32!"], [good, URI.format(n="a\tb", s=B32)], [good, URI.format(n="x" * 2040, s=B32)])]
+        results.append(("add: wrong password, repeated or unusable line refused", all(refused) and open(dst, "rb").read() == after, str(refused)))
         open(src, "wb").write(bytes(enc.MAX_TEXT + 1))
         results.append(("key file too large: refused", cli(["encrypt", src, os.path.join(d, "no")], good, good)[0] is not None, ""))
     limit = re.search(r"#define ENC_MAX_ITERATIONS (\d+)", open(os.path.join(HERE, "..", "totp.h")).read())

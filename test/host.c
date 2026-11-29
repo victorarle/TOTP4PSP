@@ -3,6 +3,7 @@
 //                   host --labels <OTPAUTH_KEYS file>   (one label per account, as the band shows it)
 //                   host --pbkdf2 <password, hex> <salt, hex> <iterations>   (20 bytes, in hex)
 //                   host --enc <OTPAUTH_KEYS.ENC file> <password> <unix time>
+//                   host --reread <OTPAUTH_KEYS file>   (keys and skipped lines, read twice with totp_free() between)
 // Prints "<name> <code>" for each account, through the same totp_code() as main.c.
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,15 @@ int main(int argc, char **argv)
             totp_label(k, label, sizeof(label));
             puts(label);
         }
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "--reread") == 0) {
+        for (int pass = 0; pass < 2; pass++) {
+            struct OTPKey *keys = readOTPFile(argv[2]);
+            printf("%d keys, %d skipped%s", num_otp_keys, num_skipped_lines, pass ? "\n" : "; ");
+            totp_free(keys);
+        }
+        printf("%d keys, %d skipped\n", num_otp_keys, num_skipped_lines);
         return 0;
     }
     if (argc == 5 && strcmp(argv[1], "--pbkdf2") == 0) {

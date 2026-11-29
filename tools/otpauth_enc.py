@@ -4,6 +4,10 @@
     python3 tools/otpauth_enc.py encrypt OTPAUTH_KEYS OTPAUTH_KEYS.ENC [--iterations N]
     python3 tools/otpauth_enc.py verify  OTPAUTH_KEYS.ENC
     python3 tools/otpauth_enc.py decrypt OTPAUTH_KEYS.ENC OTPAUTH_KEYS
+    python3 tools/otpauth_enc.py add     OTPAUTH_KEYS.ENC
+
+add puts one more otpauth://totp/ line in an encrypted key file. It is typed or pasted at a
+prompt that does not show it, and the keys are never written to disk unencrypted.
 
 Standard library only. The password is asked for on the terminal, never taken from the
 command line, and no key is ever printed: decrypt writes a file only you can read. Files
@@ -15,7 +19,7 @@ The format (docs/arquivo-cifrado.md):
      8  PBKDF2 iterations, 32 bits big-endian  28 + n  HMAC-SHA1 of everything before it
     12  salt, 16 random bytes
 """
-import argparse, getpass, hashlib, hmac, os, secrets, sys
+import argparse, getpass, hashlib, hmac, os, re, secrets, sys
 
 MAGIC = b"TOTPENC\x01"
 HEADER, TAG, SALT = 28, 20, 16
@@ -85,6 +89,20 @@ def ask_password(ask, new):
     return password.encode("ascii")
 
 
+def with_line(text, line):
+    """`text` with the key line added at the end, or ValueError if the PSP could not use it."""
+    if not line.startswith(b"otpauth://totp/") or not re.search(rb"[?&]secret=[A-Za-z2-7]+=*(&|$)", line):
+        raise ValueError("not an otpauth://totp/ line with a Base32 secret= in it")
+    if any(c < 32 or c == 127 for c in line) or len(line) > 2046:  # the PSP reads lines into 2048 bytes
+        raise ValueError("the line has a control character in it, or is longer than 2046 bytes")
+    if line in text.splitlines():
+        raise ValueError("that line is already in the file")
+    text += b"" if not text or text.endswith(b"\n") else b"\n"
+    if len(text) + len(line) + 1 > MAX_TEXT:
+        raise ValueError(f"the key file would be larger than {MAX_TEXT} bytes")
+    return text + line + b"\n"
+
+
 def summary(text, file, path):
     lines = [l for l in text.splitlines() if l.strip()]
     keys_ = sum(l.startswith(b"otpauth://totp/") for l in lines)
@@ -115,6 +133,8 @@ def main(argv=None, ask=getpass.getpass):
     p = sub.add_parser("decrypt", help="encrypted key file -> key file")
     p.add_argument("encrypted"), p.add_argument("keyfile")
     p.add_argument("--force", action="store_true", help="replace the output file")
+    p = sub.add_parser("add", help="add a key line, asked for at a prompt, to an encrypted key file")
+    p.add_argument("encrypted")
     a = ap.parse_args(argv)
 
     try:
@@ -132,10 +152,17 @@ def main(argv=None, ask=getpass.getpass):
             file = open(outside_repo(a.encrypted), "rb").read()
             if a.command == "decrypt":
                 outside_repo(a.keyfile)
-            text = decrypt_bytes(file, ask_password(ask, new=False))
+            password = ask_password(ask, new=False)
+            text = decrypt_bytes(file, password)
             if a.command == "decrypt":
                 write(a.keyfile, text, a.force)
                 print(f"wrote {len(text)} bytes to {a.keyfile}")
+            elif a.command == "add":
+                # Same password and iteration count, new salt; the file is replaced whole or not at all
+                text = with_line(text, ask("otpauth://totp/ line (not shown): ").strip().encode())
+                file = encrypt_bytes(text, password, int.from_bytes(file[8:12], "big"))
+                write(a.encrypted, file, force=True)
+                summary(text, file, a.encrypted)
             else:
                 summary(text, file, a.encrypted)
     except (OSError, ValueError) as e:

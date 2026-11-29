@@ -92,6 +92,10 @@ enum LOCK
 #define REPEAT_DELAY  24
 #define REPEAT_EVERY  7
 
+// With an encrypted key file, the keys are locked again when the clock moves by more than this
+// many seconds between two frames: the PSP was asleep in between
+#define RELOCK_GAP 3
+
 // A PSP whose clock was reset shows a date years in the past, and every code is wrong with it.
 // No date before this program existed can be right: the footer flags it.
 #define CLOCK_PLAUSIBLE 1735689600   // 2025-01-01 00:00 UTC
@@ -278,6 +282,8 @@ drawBackdrop(float bandY)
 // The dialog does not take over the screen: each frame, after this program's own drawing is
 // finished and synced, sceUtilityOskUpdate() draws the keyboard on top (see the main loop).
 #define PASSWORD_MAX 64
+// Clock for the key derivation, in MHz (the bus runs at half of it): 333 is the most a PSP has
+#define DERIVE_MHZ 333
 // Letters, digits and symbols only: the password is ASCII. (The PSPSDK sample passes 0, everything.)
 #define OSK_INPUT (PSP_UTILITY_OSK_INPUTTYPE_LATIN_DIGIT | PSP_UTILITY_OSK_INPUTTYPE_LATIN_SYMBOL \
                  | PSP_UTILITY_OSK_INPUTTYPE_LATIN_LOWERCASE | PSP_UTILITY_OSK_INPUTTYPE_LATIN_UPPERCASE)
@@ -357,6 +363,26 @@ restoreGuState(void)
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
 }
 
+// Set when the PSP goes to sleep or wakes up: the keys of an encrypted file are locked again.
+// (The jump of the clock, RELOCK_GAP, tells the same; neither was seen working before a PSP ran this.)
+static volatile int powerEvent = 0;
+
+static int
+powerCallback(int unknown, int flags, void *common)
+{
+    if (flags & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_RESUME_COMPLETE)) powerEvent = 1;
+    return 0;
+}
+
+static int
+powerThread(SceSize args, void *argp)
+{
+    int id = sceKernelCreateCallback("Power Callback", powerCallback, NULL);
+    if (id >= 0) scePowerRegisterCallback(0, id);
+    sceKernelSleepThreadCB();
+    return 0;
+}
+
 #ifdef UI_PREVIEW
 // Build with CC="psp-gcc -DUI_PREVIEW" to look at the screen in an emulator (see the README):
 // the fonts are read from ms0:/font and may be missing (shapes only, no text), a fixed
@@ -372,6 +398,8 @@ previewInput(int frame, SceCtrlData *pad)
     if (frame >= 120 && frame < 240) pad->Buttons = PSP_CTRL_DOWN;    // held: runs to the last key
     if (frame >= 300 && frame < 330) pad->Ly = 0;                     // stick up a little: a few keys back
     if (frame == 90) pad->Buttons = PSP_CTRL_CROSS;                   // locked screen: try again
+    if (frame == 400) pad->Buttons = PSP_CTRL_TRIANGLE;               // lock again
+    if (frame == 450) pad->Buttons = PSP_CTRL_CROSS;                  // and unlock
 }
 // No keyboard here (the played button presses would not reach it): with an encrypted key
 // file, a wrong password is "typed" first and this one, the one test/preview.sh uses, after it
@@ -404,6 +432,8 @@ main(int argc, char **argv)
 {
     pspDebugScreenInit(); 
     setupExitCallback();
+    int powerThreadID = sceKernelCreateThread("Power Callback Thread", powerThread, 0x11, 0xFA0, PSP_THREAD_ATTR_USER, 0);
+    if (powerThreadID >= 0) sceKernelStartThread(powerThreadID, 0, 0);
     intraFontInit();
 
     SceCtrlData buttonInput;
@@ -433,9 +463,19 @@ main(int argc, char **argv)
     uint8_t *encData = enc_load(encfile, &encLen);
     int lock = encData == NULL ? LOCK_NONE : enc_check(encData, encLen) == ENC_OK ? LOCK_ASK : LOCK_INVALID;
     struct OTPKey *head = lock == LOCK_NONE ? readOTPFile(otpfile) : NULL;
+    // The plain key file still on the card next to the encrypted one: the footer says so, because
+    // until it is gone the encrypted one protects nothing
+    int plainPresent = 0;
+    if (lock != LOCK_NONE)
+    {
+        FILE *plain = fopen(otpfile, "r");
+        plainPresent = plain != NULL;
+        if (plain != NULL) fclose(plain);
+    }
+    time_t lastNow = 0;                // the clock at the last frame; 0: not to be compared
     char password[PASSWORD_MAX + 1] = "";
     char lockError[48] = "";           // why it is still locked, if the last try failed
-    char lockCost[48] = "";            // what that try cost: "10000 iterations, 2.31 s"
+    char lockCost[48] = "";            // what that try cost: "12000 iterations, 1.90 s at 333 MHz"
     int unlockingShown = 0;            // a frame saying "Unlocking..." is on screen
     int confirmHeld = 0;               // X or O was down in the last frame
     int guChanged = 0;                 // the keyboard was on screen: set the drawing state again
@@ -527,6 +567,24 @@ main(int argc, char **argv)
         int confirm = (buttonInput.Buttons & (PSP_CTRL_CROSS | PSP_CTRL_CIRCLE)) != 0;
         if (lock == LOCK_LOCKED && confirm && !confirmHeld) lock = LOCK_ASK;
         confirmHeld = confirm;
+        // Unlocked: Triangle locks again, and so does the PSP having been asleep. The keys are
+        // wiped; the encrypted file is still in memory, so the card is not read again.
+        int slept = powerEvent || (lastNow != 0 && (now < lastNow || now - lastNow > RELOCK_GAP));
+        powerEvent = 0;
+        lastNow = now;
+        if (lock == LOCK_OPEN && (slept || (buttonInput.Buttons & PSP_CTRL_TRIANGLE)))
+        {
+            totp_free(head);
+            head = NULL;
+            free(keys);
+            free(codes);
+            keys = NULL;               // listed again, empty, at the next frame
+            codes = NULL;
+            selected = 0;
+            shownSelected = shownFirst = 0;
+            nameX = MARGIN;
+            lock = LOCK_LOCKED;
+        }
         if (lock == LOCK_ASK)
         {
             lockError[0] = lockCost[0] = '\0';
@@ -741,7 +799,7 @@ main(int argc, char **argv)
 
         // Footer: the UTC time in use, to compare with a trusted clock; skipped lines; the version
         char clock[48];
-        char skipmsg[48] = "";
+        char skipmsg[80] = "";
         totp_clock(now, clock, sizeof(clock));
         // "ENC": the keys on screen came from the encrypted file
         const char *version = lock == LOCK_OPEN ? "ENC  v" VERSION : "v" VERSION;
@@ -751,6 +809,8 @@ main(int argc, char **argv)
         if (clockWrong) strcat(clock, "  clock not set?");
         if (num_skipped_lines > 0)
             sprintf(skipmsg, "%d line(s) skipped", num_skipped_lines);
+        if (plainPresent)
+            strcat(skipmsg, skipmsg[0] != '\0' ? ", plain file present" : "plain key file present");
         // Shrink the font if the three parts would not fit side by side
         float footScale = SMALL_SCALE;
         const float gap = 14;
@@ -800,18 +860,26 @@ main(int argc, char **argv)
 #ifdef UI_PREVIEW
             saveImage("ms0:/totp4psp-unlocking.png", getVramDisplayBuffer(), SCREEN_WIDTH, SCREEN_HEIGHT, PSP_LINE_SIZE, 0);
 #endif
+            // A copy is opened: the file itself stays as read, to be opened again after a lock
+            uint8_t *text = malloc(encLen);
+            if (text == NULL) sceKernelExitGame();
+            memcpy(text, encData, encLen);
+            // The derivation runs at the PSP's top clock, the rest of the program at the clock
+            // it was started with: the faster it runs, the more iterations fit in the same wait
             SceKernelTimeval t0 = {0}, t1 = {0};
             sceKernelLibcGettimeofday(&t0, NULL);
-            int opened = enc_open(encData, encLen, password, strlen(password));
+            int cpu = scePowerGetCpuClockFrequencyInt(), bus = scePowerGetBusClockFrequencyInt();
+            scePowerSetClockFrequency(DERIVE_MHZ, DERIVE_MHZ, DERIVE_MHZ / 2);
+            int mhz = scePowerGetCpuClockFrequencyInt();
+            int opened = enc_open(text, encLen, password, strlen(password));
+            if (cpu > 0 && bus > 0) scePowerSetClockFrequency(cpu, cpu, bus);
             sceKernelLibcGettimeofday(&t1, NULL);
             totp_wipe(password, sizeof(password));
             unlockingShown = 0;
+            lastNow = 0;                   // the clock moved on meanwhile: that is no sleep
             if (opened == ENC_OK)
             {
-                head = readOTPText((char *)encData + ENC_HEADER, encLen - ENC_HEADER - ENC_TAG);
-                totp_wipe(encData, encLen);
-                free(encData);
-                encData = NULL;
+                head = readOTPText((char *)text + ENC_HEADER, encLen - ENC_HEADER - ENC_TAG);
                 free(keys);
                 free(codes);
                 keys = NULL;               // listed again at the next frame
@@ -821,13 +889,17 @@ main(int argc, char **argv)
             {
                 // The time taken is what the iteration count is chosen by (see the README)
                 strcpy(lockError, "Wrong password or damaged file");
-                snprintf(lockCost, sizeof(lockCost), "%lu iterations, %.2f s", (unsigned long)enc_iterations(encData),
-                         (t1.tv_sec + t1.tv_usec / 1000000.0) - (t0.tv_sec + t0.tv_usec / 1000000.0));   // unsigned fields
+                snprintf(lockCost, sizeof(lockCost), "%lu iterations, %.2f s at %d MHz",
+                         (unsigned long)enc_iterations(encData),
+                         (t1.tv_sec + t1.tv_usec / 1000000.0) - (t0.tv_sec + t0.tv_usec / 1000000.0),   // unsigned fields
+                         mhz);
                 lock = LOCK_LOCKED;
             }
+            totp_wipe(text, encLen);
+            free(text);
         }
 #ifdef UI_PREVIEW
-        if (frame % 60 == 59 && frame < 420)
+        if (frame % 60 == 59 && frame < 600)
         {
             sprintf(file, "ms0:/totp4psp-preview-%d.png", frame / 60);
             saveImage(file, getVramDisplayBuffer(), SCREEN_WIDTH, SCREEN_HEIGHT, PSP_LINE_SIZE, 0);

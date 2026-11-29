@@ -7,6 +7,9 @@ INCDIR = hmac-sha1/src
 CFLAGS = -O0 -g -Wall
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
+# SHA-1 alone is optimised: unlocking an encrypted key file runs it tens of thousands of times,
+# and the faster it is, the more iterations fit in the same wait. The self-test at start checks it.
+./hmac-sha1/src/sha/sha1.o ./hmac-sha1/src/hmac/hmac_sha1.o: CFLAGS += -O2 -fno-strict-aliasing
 
 LIBDIR =
 LIBS = -lpspgum -lpspgu -lpng -lz -lm -lpsputility -lpsppower
