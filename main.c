@@ -65,6 +65,9 @@ char otpfile[] = "ms0:/PSP/COMMON/OTPAUTH_KEYS";
 #define RING_IN       22
 #define RING_OUT      28
 #define LAST_SECONDS  5       // the ring turns amber when this few seconds are left
+#define RING_STEPS    64      // straight pieces in the full circle
+#define RING_TIP      0.08f   // the end of the arc fades out over this many radians (2 px)
+#define AMBER_FADE    0.4f    // seconds the ring takes to turn amber
 
 // The analog stick counts as Up or Down past this distance from its centre (0-127): a worn
 // stick drifts, so not much less
@@ -109,20 +112,28 @@ fillRect(float x, float y, float w, float h, unsigned int top, unsigned int bott
 
 // Part of a ring, clockwise from 12 o'clock, covering `frac` of the circle.
 // The colour runs from `inner` at radius r_in to `outer` at r_out; r_in 0 gives a disc.
+// The last `tip` radians fade out: the end of the arc moves a fraction of a pixel per frame, and
+// a hard end would be seen jumping from pixel to pixel. The vertices sit at fixed angles (only
+// the last ones follow the end), so the edge of the ring does not shimmer as the arc shrinks.
 static void
-fillRing(float cx, float cy, float r_in, float r_out, float frac, unsigned int inner, unsigned int outer)
+fillRing(float cx, float cy, float r_in, float r_out, float frac, float tip, unsigned int inner, unsigned int outer)
 {
-    int n = (int)(48 * frac) + 1;
+    const float step = 2 * GU_PI / RING_STEPS;
+    float end = 2 * GU_PI * frac;
+    float solid = end > tip ? end - tip : 0;
+    int n = (int)ceilf(solid / step);
+    int count = n + 1 + (tip > 0 ? 1 : 0);
     int i;
-    Vertex *v = (Vertex *)sceGuGetMemory(2 * (n + 1) * sizeof(Vertex));
-    for (i = 0; i <= n; i++)
+    Vertex *v = (Vertex *)sceGuGetMemory(2 * count * sizeof(Vertex));
+    for (i = 0; i < count; i++)
     {
-        float a = 2 * GU_PI * frac * i / n;
+        int fade = i > n;
+        float a = fade ? end : fminf(i * step, solid);
         float s = sinf(a), c = -cosf(a);
-        v[2 * i] = (Vertex){outer, cx + r_out * s, cy + r_out * c, 0};
-        v[2 * i + 1] = (Vertex){inner, cx + r_in * s, cy + r_in * c, 0};
+        v[2 * i] = (Vertex){fade ? outer & 0x00FFFFFF : outer, cx + r_out * s, cy + r_out * c, 0};
+        v[2 * i + 1] = (Vertex){fade ? inner & 0x00FFFFFF : inner, cx + r_in * s, cy + r_in * c, 0};
     }
-    sceGuDrawArray(GU_TRIANGLE_STRIP, VERTEX_FORMAT, 2 * (n + 1), 0, v);
+    sceGuDrawArray(GU_TRIANGLE_STRIP, VERTEX_FORMAT, 2 * count, 0, v);
 }
 
 // The countdown ring: a dark track with `frac` of it lit, shrinking towards 12 o'clock.
@@ -132,14 +143,29 @@ drawRing(float cy, float frac, unsigned int color)
 {
     const unsigned int colors[2] = {BLACK_A(77), color};
     const float fracs[2] = {1.0f, frac};
+    const float tips[2] = {0, RING_TIP};
     int i;
     for (i = 0; i < 2; i++)
     {
         unsigned int clear = colors[i] & 0x00FFFFFF;
-        fillRing(RING_X, cy, RING_IN - 1, RING_IN, fracs[i], clear, colors[i]);
-        fillRing(RING_X, cy, RING_IN, RING_OUT, fracs[i], colors[i], colors[i]);
-        fillRing(RING_X, cy, RING_OUT, RING_OUT + 1, fracs[i], colors[i], clear);
+        fillRing(RING_X, cy, RING_IN - 1, RING_IN, fracs[i], tips[i], clear, colors[i]);
+        fillRing(RING_X, cy, RING_IN, RING_OUT, fracs[i], tips[i], colors[i], colors[i]);
+        fillRing(RING_X, cy, RING_OUT, RING_OUT + 1, fracs[i], tips[i], colors[i], clear);
     }
+}
+
+// Colour `t` of the way from `a` to `b`, channel by channel
+static unsigned int
+mixColor(unsigned int a, unsigned int b, float t)
+{
+    unsigned int out = 0;
+    int shift;
+    for (shift = 0; shift < 32; shift += 8)
+    {
+        int ca = (a >> shift) & 0xff, cb = (b >> shift) & 0xff;
+        out |= (unsigned int)(ca + (cb - ca) * t + 0.5f) << shift;
+    }
+    return out;
 }
 
 // Digits drawn from a texture in digits.h, pixel for pixel: intraFont only has the PSP's small
@@ -221,7 +247,7 @@ drawBackdrop(float bandY)
     fillRect(0, 0, 480, 170, top, mid);
     fillRect(0, 170, 480, 102, mid, low);
     // Soft glow rising from the lower left
-    fillRing(90, 260, 0, 210, 1.0f, RGBA(150, 255, 220, 56), RGBA(150, 255, 220, 0));
+    fillRing(90, 260, 0, 210, 1.0f, 0, RGBA(150, 255, 220, 56), RGBA(150, 255, 220, 0));
 
     // Glass band: brighter upper half, a light edge above and a faint one below
     fillRect(0, bandY, 480, BAND_H / 2, WHITE_A(92), WHITE_A(43));
@@ -319,6 +345,10 @@ main(int argc, char **argv)
     // The keys by number, and their codes ("123 456"), computed again when the time step changes
     struct OTPKey **keys = calloc(num_otp_keys + 1, sizeof(*keys));
     char (*codes)[8] = calloc(num_otp_keys + 1, sizeof(*codes));
+    time_t ringNow = 0;                // the second the ring last saw
+    SceInt64 secondStart = -1;         // system time, in microseconds, when it began
+    float shownLeft = -1;              // seconds left as the ring draws them: slides towards the real value
+    float shownAmber = 0;              // 0 white, 1 amber
     int battery = -1, batteryLow = 0;  // charge in percent, read once a second; -1: none or unknown
     time_t batteryAt = -1;
     char nextCode[8] = "";             // the selected key's next code, in the last seconds of the current one
@@ -336,15 +366,31 @@ main(int argc, char **argv)
         // Must be called before any of the intraFont functions
         guStart();
 
-        // The fraction of the second is only for the ring, read first so that it is never ahead of `now`
-        SceKernelTimeval tv = {0};
-        sceKernelLibcGettimeofday(&tv, NULL);
         time_t now = 0;
         sceKernelLibcTime(&now);
         counter = now / TOTP_PERIOD;
         int secondsLeft = TOTP_PERIOD - now % TOTP_PERIOD;
-        float left = secondsLeft - ((time_t)tv.tv_sec == now ? tv.tv_usec / 1000000.f : 0.f);
-        unsigned int ringColor = secondsLeft <= LAST_SECONDS ? AMBER : WHITE_A(255);
+
+        // The ring moves every frame, not once a second. The fraction of the second is timed
+        // with the system's microsecond counter from the frame in which `now` last changed
+        // (unknown until the first change: 0), so it is never ahead of `now`.
+        SceInt64 tick = sceKernelGetSystemTimeWide();
+        if (now != ringNow)
+        {
+            if (ringNow != 0) secondStart = tick;
+            ringNow = now;
+        }
+        float fraction = secondStart < 0 ? 0 : (tick - secondStart) / 1000000.f;
+        if (fraction > 1) fraction = 1;
+        float left = secondsLeft - fraction;
+        // What is drawn slides towards that, like the list: when a new code starts, the ring
+        // fills up again instead of jumping, and it turns amber, and back, gradually
+        float amber = (LAST_SECONDS - left) / AMBER_FADE;
+        amber = amber < 0 ? 0 : amber > 1 ? 1 : amber;
+        if (shownLeft < 0) shownLeft = left, shownAmber = amber;
+        shownLeft += (left - shownLeft) * ANIM_RATE;
+        shownAmber += (amber - shownAmber) * ANIM_RATE;
+        unsigned int ringColor = mixColor(WHITE_A(255), AMBER, shownAmber);
 
         // Up/Down or the analog stick move the selection: one key per push, more while held
         sceCtrlPeekBufferPositive(&buttonInput, 1);
@@ -384,7 +430,7 @@ main(int argc, char **argv)
         float ringY = bandY + BAND_H / 2;
 
         drawBackdrop(bandY);
-        if (head != NULL) drawRing(ringY, left / TOTP_PERIOD, ringColor);
+        if (head != NULL) drawRing(ringY, shownLeft / TOTP_PERIOD, ringColor);
 
         // Header: title and position in the list
         intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, 0);
