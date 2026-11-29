@@ -164,7 +164,7 @@ O número fica no cabeçalho do arquivo, não no programa: mudar o valor é cifr
 
 **Valor de partida: 10.000**, só para o primeiro teste.
 
-**Medido em 29/11/2026: 10.000 iterações em 1,58 s**, cerca de 6.300 por segundo, dentro da estimativa. Para 2 s a conta dá 12.658; **valor final: 12.000** (1,9 s), que passou a ser o padrão da ferramenta. O teto de 200.000 fica como está: são 32 s no pior caso, com um arquivo adulterado. Com 12.000 em vez de 10.000, os tempos da tabela da seção 4 crescem 20% (12 minúsculas: 180 anos; 14: 120 mil anos). A diferença para os 10.000 é de um quarto de bit: o `.ENC` do primeiro teste pode ficar até a próxima vez que o arquivo for cifrado.
+**Medido em 29/11/2026: 10.000 iterações em 1,58 s**, cerca de 6.300 por segundo, dentro da estimativa. Para 2 s a conta dá 12.658; **valor final: 12.000** (1,9 s; 43.000 desde a v0.4.1, seção 11), que passou a ser o padrão da ferramenta. O teto de 200.000 fica como está: são 32 s no pior caso, com um arquivo adulterado. Com 12.000 em vez de 10.000, os tempos da tabela da seção 4 crescem 20% (12 minúsculas: 180 anos; 14: 120 mil anos). A diferença para os 10.000 é de um quarto de bit: o `.ENC` do primeiro teste pode ficar até a próxima vez que o arquivo for cifrado.
 
 **Plano de medição (o Victor roda no aparelho):**
 1. A tela de erro de senha mostra o custo da última tentativa: `10000 iterations, 2.31 s` (tempo medido com `sceKernelLibcGettimeofday` em volta da derivação). Fica no app de vez; não é compilação especial.
@@ -335,3 +335,12 @@ O ramo foi posto sobre o `main` da v0.3.1 antes da implementação e, depois, so
 5. Reservar 4 MB de memória para o teclado (`PSP_HEAP_THRESHOLD_SIZE_KB`), a confirmar no aparelho.
 6. Ferramenta em `tools/otpauth_enc.py`, recusando caminhos dentro do repositório.
 7. Caminho de limpeza do cartão (completo ou rápido) na fase C.
+
+## 11. v0.4.1 (29/11/2026)
+
+Mudanças depois do lançamento da v0.4.0, testadas pelo Victor no PSP-3000 em 29/11/2026.
+
+- **Travar de novo.** Com as contas destravadas, o triângulo trava, e a suspensão do PSP também. As contas são apagadas da memória (`totp_free` zera os segredos antes de liberar) e a senha é pedida de novo. A suspensão é percebida de dois jeitos independentes: o callback de energia do sistema (`scePowerRegisterCallback`, eventos de suspender e de voltar) e um salto de mais de 3 s no relógio entre dois quadros. O arquivo cifrado fica na memória como foi lido e a cada destravamento se decifra uma cópia, então o cartão não é lido de novo. Isto fecha o caso "PSP em suspensão com o app aberto" da seção 1; o PSP ligado, com o app aberto e destravado, continua fora.
+- **Aviso de texto puro.** Enquanto `OTPAUTH_KEYS` existir ao lado do `.ENC`, o rodapé mostra "plain key file present" em âmbar: a proteção só existe depois da fase C da seção 9.
+- **Derivação mais rápida.** Só o SHA-1 (`sha1.o`, `hmac_sha1.o`) passou a ser compilado com `-O2 -fno-strict-aliasing`; o resto continua em `-O0`. A derivação roda no clock máximo (`scePowerSetClockFrequency(333, 333, 166)`) e o clock anterior volta depois. O autoteste da RFC 6238 ao abrir cobre o SHA-1 otimizado. **Medido: 12.000 iterações em 0,53 s a 334 MHz**, cerca de 22.600 por segundo, 3,6 vezes a v0.4.0 (6.300 por segundo). Para 1,9 s a conta dá 43.019; **padrão novo da ferramenta: 43.000**. A tela de senha errada mostra o clock junto do tempo. A v0.4.0 abre um arquivo de 43.000 iterações em cerca de 7 s; o teto de 200.000 leva cerca de 9 s na v0.4.1.
+- **`otpauth_enc.py add`.** Acrescenta uma linha `otpauth://totp/` a um `.ENC` sem gravar texto puro no disco: decifra na memória, pede a linha sem eco, recusa linha repetida ou que o PSP não leria, e grava com sal novo, mesma senha e mesmo número de iterações. Substitui, para acrescentar, o caminho `decrypt`, editar, `encrypt` da seção 7.
