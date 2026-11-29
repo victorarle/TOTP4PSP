@@ -7,14 +7,14 @@ The user must provide their own OTPAUTH_KEYS file with each line as a seperate T
 
 Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPSFSC-k?t=2512s
 
-> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), the issuer and the battery charge on screen (v0.3.1), a smoother countdown ring (v0.3.2), and a key file encrypted with a password (v0.4.0) that locks again (v0.4.1); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)*, *(v0.3.1)*, *(v0.3.2)*, *(v0.4.0)* or *(v0.4.1)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
+> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), the issuer and the battery charge on screen (v0.3.1), a smoother countdown ring (v0.3.2), a key file encrypted with a password (v0.4.0) that locks again (v0.4.1), and SHA256, SHA512, 7 and 8 digits and other periods (v0.5.0); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)*, *(v0.3.1)*, *(v0.3.2)*, *(v0.4.0)*, *(v0.4.1)* or *(v0.5.0)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
 
 ## What the fork changes
 | v0.0.1 | This fork |
 |---|---|
 | Wrong codes for secrets of 64 bytes or more, and for secrets of more than 20 bytes that contain a zero byte. The HMAC key length was taken from `strlen()+1` instead of the decoded length. Secrets under 20 bytes read uninitialised memory | *(v0.1.0)* The decoded length is used. Checked for 10 to 65 bytes, with and without a zero byte. *(v0.3.0)* At start the program computes the RFC 6238 test vectors; if any comes out wrong, it shows no codes and says "SELF-TEST FAILED" |
 | The PSP powers off at "Reading OTPauth keys..." when the key file is missing or has a blank, short or malformed line | *(v0.1.0)* Unusable lines are skipped and counted on screen; a missing file shows where it is expected |
-| A missing `digits=` shows `000000` for every code; `digits` above 6 overflows a buffer; `algorithm` and `period` are read but ignored, so a SHA256 or 60 s account shows a valid-looking wrong code | *(v0.1.0)* Missing parameters default to SHA1, 6 digits, 30 s. Anything else shows `------` |
+| A missing `digits=` shows `000000` for every code; `digits` above 6 overflows a buffer; `algorithm` and `period` are read but ignored, so a SHA256 or 60 s account shows a valid-looking wrong code | *(v0.1.0)* Missing parameters default to SHA1, 6 digits, 30 s. Anything else shows `------`. *(v0.5.0)* SHA256 and SHA512, 7 and 8 digits and other periods are implemented, each key by its own period. See [OTP Parameters](#otp-parameters) |
 | A secret with `=` padding, or with invalid Base32, is used anyway and reads past its buffer | *(v0.1.0)* Padding is cut off; invalid Base32 skips the line |
 | No way to tell which time the codes are computed from | *(v0.1.0)* A footer shows the UTC date and time in use and the seconds left for the current code. *(v0.3.0)* The header shows the time zone and Daylight Saving settings the PSP takes off its local time to get UTC |
 | Parameter names matched by an 8-bit hash, so unrelated names could be taken for `secret` or `digits` | *(v0.1.0)* Names are compared exactly |
@@ -210,7 +210,7 @@ secret=<base32 secret>
 
 *(v0.1.0)* Secrets of any length work; `=` padding is accepted.
 
-*(unreleased)* SHA256 and SHA512, 7 and 8 digits and periods other than 30 s are implemented. Each key goes by its own period: the ring and the seconds are those of the selected key. A code of 7 or 8 digits is shown as `1234 567` or `1234 5678`; with 8 digits, the next code appears in the last seconds without the word "next", which has no room. Anything else (another algorithm, 9 digits, a period of 0 or above 255 s) is still listed with `------` in place of the code, never with a code that looks right. SHA-256, SHA-512 and their HMAC are in `sha2.c`, written for this program, and the self-test at start checks them too.
+*(v0.5.0)* SHA256 and SHA512, 7 and 8 digits and periods other than 30 s are implemented. Each key goes by its own period: the ring and the seconds are those of the selected key. A code of 7 or 8 digits is shown as `1234 567` or `1234 5678`; with 8 digits, the next code appears in the last seconds without the word "next", which has no room. Anything else (another algorithm, 9 digits, a period of 0 or above 255 s) is still listed with `------` in place of the code, never with a code that looks right. SHA-256, SHA-512 and their HMAC are in `sha2.c`, written for this program, and the self-test at start checks them too.
 
 ## Building from Source
 
@@ -222,7 +222,7 @@ Prerequisites: a working installation of the [PSPDEV toolchain](https://pspdev.g
 
 The project uses the PSPSDK `build.mak`, not CMake. `make` overwrites the `EBOOT.PBP` and `totp_4_psp.elf` that are committed in the repository. The committed `totp_4_psp.elf` was built with `-ffile-prefix-map` so it carries no local paths; it strips to the same program (`DATA.PSP` inside the `EBOOT.PBP`) byte for byte.
 
-Every release of this fork, v0.1.0 to v0.4.1, was built with:
+Every release of this fork, v0.1.0 to v0.5.0, was built with:
 
 | | |
 |---|---|
@@ -249,7 +249,7 @@ This builds `test/host` with AddressSanitizer and UndefinedBehaviorSanitizer and
 - URI parameters: defaults, and `------` for an unknown algorithm, 9 digits or a period of 0; percent-encoded account names (v0.2.1)
 - the footer text
 - the self-test against the RFC 6238 vectors and the time zone text (v0.3.0)
-- *(unreleased)* `sha2.c` against FIPS 180-4, RFC 4231 and Python's `hashlib` and `hmac`, at sizes around every block and padding edge; the whole table of RFC 6238 appendix B (SHA1, SHA256, SHA512); every algorithm with 6, 7 and 8 digits and periods of 30, 60, 47, 1 and 255 s against a reference in Python; and the values that must stay `------`
+- *(v0.5.0)* `sha2.c` against FIPS 180-4, RFC 4231 and Python's `hashlib` and `hmac`, at sizes around every block and padding edge; the whole table of RFC 6238 appendix B (SHA1, SHA256, SHA512); every algorithm with 6, 7 and 8 digits and periods of 30, 60, 47, 1 and 255 s against a reference in Python; and the values that must stay `------`
 - the label with the issuer (v0.3.1)
 - the encrypted key file (v0.4.0): PBKDF2 against RFC 6070 and Python's `hashlib`, a file made by `tools/otpauth_enc.py` read back by the C code, a wrong password, the file cut at every length and with one bit changed in every byte, and the tool's own refusals; *(v0.4.1)* the keys freed and read again, as when locking, and the tool's `add`
 
