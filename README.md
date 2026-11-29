@@ -1,7 +1,5 @@
 # Time-based One-Time Password for PlayStation Portable (TOTP4PSP) 
-<p align="center">
-    <img src="totp4psp.jpg" width="65%" />
-</p>
+<p align="center"><img src="totp4psp.jpg" width="65%" /></p>
 
 This homebrew program implements TOTP (RFC 6238) and lets you use your PSP as a hardware token generator to many 2FA authentication systems. Other 2FA methods are weaker (SMS-based 2FA is susceptible to SIM swapping attacks for instance) and so the safest option is still to have an offline generator.
 
@@ -9,13 +7,13 @@ The user must provide their own OTPAUTH_KEYS file with each line as a seperate T
 
 Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPSFSC-k?t=2512s
 
-> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), the issuer and the battery charge on screen (v0.3.1), and a smoother countdown ring (v0.3.2); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)*, *(v0.3.1)* or *(v0.3.2)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
+> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), the issuer and the battery charge on screen (v0.3.1), a smoother countdown ring (v0.3.2), and a key file encrypted with a password (v0.4.0); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)*, *(v0.3.1)*, *(v0.3.2)* or *(v0.4.0)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
 
 ## What the fork changes
 | v0.0.1 | This fork |
 |---|---|
 | Wrong codes for secrets of 64 bytes or more, and for secrets of more than 20 bytes that contain a zero byte. The HMAC key length was taken from `strlen()+1` instead of the decoded length. Secrets under 20 bytes read uninitialised memory | *(v0.1.0)* The decoded length is used. Checked for 10 to 65 bytes, with and without a zero byte. *(v0.3.0)* At start the program computes the RFC 6238 test vectors; if any comes out wrong, it shows no codes and says "SELF-TEST FAILED" |
-| The PSP powers off at "Reading OTPauth keys..." when the key file is missing or has a blank, short or malformed line. The key file is plain text: whoever has the memory stick has every secret | *(v0.1.0)* Unusable lines are skipped and counted on screen; a missing file shows where it is expected. *(v0.4.0)* The key file can be an encrypted copy, `OTPAUTH_KEYS.ENC`, made on a computer and unlocked with a password typed on the PSP's on-screen keyboard |
+| The PSP powers off at "Reading OTPauth keys..." when the key file is missing or has a blank, short or malformed line | *(v0.1.0)* Unusable lines are skipped and counted on screen; a missing file shows where it is expected |
 | A missing `digits=` shows `000000` for every code; `digits` above 6 overflows a buffer; `algorithm` and `period` are read but ignored, so a SHA256 or 60 s account shows a valid-looking wrong code | *(v0.1.0)* Missing parameters default to SHA1, 6 digits, 30 s. Anything else shows `------` |
 | A secret with `=` padding, or with invalid Base32, is used anyway and reads past its buffer | *(v0.1.0)* Padding is cut off; invalid Base32 skips the line |
 | No way to tell which time the codes are computed from | *(v0.1.0)* A footer shows the UTC date and time in use and the seconds left for the current code. *(v0.3.0)* The header shows the time zone and Daylight Saving settings the PSP takes off its local time to get UTC |
@@ -24,6 +22,7 @@ Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPS
 | A plain list of small codes; Up/Down scroll it | *(v0.2.0)* The selected key in a band, with large digits and a countdown ring; the D-pad or the analog stick slide to the next key. *(v0.3.0)* In the last 5 seconds, the next code shows next to the ring. *(v0.3.1)* The header shows the battery charge. *(v0.3.2)* The ring moves every frame and fills up again smoothly when a new code starts |
 | Account names show URI escapes as written (`Issuer%3Ame%40example.com`) | *(v0.2.1)* Escapes are decoded, and accented names show their accents. *(v0.3.1)* The selected key shows its `issuer` in front of the name |
 | A PSP whose clock was reset gives wrong codes with no sign of it | *(v0.2.1)* A date before 2025 shows in amber with "clock not set?" |
+| The key file is plain text: whoever gets hold of the memory stick can read every secret in it | *(v0.4.0)* The key file can be encrypted with a password, which the PSP asks for when the program starts. See [Encrypted key file](#encrypted-key-file-v040) |
 
 **Status:** v0.1.0 was tested on a PSP with custom firmware on 2026-11-26: five accounts, among them one with a 64-byte secret, match a phone authenticator, and a real login used a code read from the PSP. The same 64-byte account shows a wrong code on the original v0.0.1; the footer's UTC time matches the computer's. v0.2.0 was tested on the same PSP on 2026-11-26: the accounts match, and the new screen, the D-pad, the analog stick and the slide work; v0.2.1 was checked there too before release, and v0.3.0, v0.3.1 and v0.3.2 on 2026-11-29 (time zone, next code, issuer, battery, the ring). The encrypted key file of v0.4.0 was checked there on 2026-11-29 too, in a build that differs from the released one only in the version number: the keyboard opens, a wrong password is refused, the right one brings up the same codes. The `EBOOT.PBP` in this repository is v0.4.0 (SHA-256 `db16d04b431c8f534cd3450f0ef6f0eac5e1b8f276b91b840a0ac41706fcca5b`): the build checked on the PSP, with the version number set. The code computation is the same as in v0.1.0; the key file is read the same way too, except that v0.2.1 decodes `%XX` escapes in account names and v0.4.0 reads the encrypted copy when there is one. Earlier binaries are in the history at tags `v0.3.2` (`c6e18bf9de31cd196c42c46934a445e38df3d1b45224a59c317947a60a7c5d35`), `v0.3.1` (`95f882be4039531b3ce55d43afc5e9985736fde201861a86b813db13078a87fc`), `v0.3.0` (`67cc1b2919be07a2eb04f5a14c61ac0ee3113c980a16e1be7dd8737971c2aade`), `v0.2.1` (`2f2b2e74c786bc5b1464e045b468a91bff8b6f6ab06ab2c67984090571d2a70d`), `v0.2.0` (`8dd155dca9c0acfb9c165bb7745dc86908f1c5eb1aa464b1148da56a4e4d4f95`), `v0.1.0` (`1da1c460277ebfcaaf1b2a97a0e798260ab157be55d0421f50101a4e2048121d`, no icon) and `v0.0.1`.
 
@@ -34,6 +33,7 @@ Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPS
 - For emulators like PPSSPP: The original PSP .pgf font files should be present under "C:\Program Files\PPSSPP\assets\flash0\font\", which you must copy from a physical PSP's flash0:/font/ directory, or obtain them elsewhere ;). (This is because intraFont 0.31 cannot load the "open source" .pgf alternative fonts shipped with PPSSPP)
 
 ## Installation
+*(v0.4.0)* These steps leave your secrets in a plain text file on the memory stick. Do them first, check that your codes are right, and then protect that file with a password: [Encrypted key file](#encrypted-key-file-v040).
 1. Copy the EBOOT.PBP into a new game folder on the memory stick ie. `ms0:/PSP/GAME/TOTP4PSP/EBOOT.PBP`
 2. Copy the OTPAUTH_KEYS file into `ms0:/PSP/COMMON/OTPAUTH_KEYS`
 
@@ -63,24 +63,129 @@ otpauth://totp/<name2>?algorithm=SHA1&digits=6&issuer=<issuer2>&period=30&secret
 
 *(v0.1.0)* The screen showed 11 codes at once; the last row was a footer such as `UTC 2026-11-26 04:08:54  6 s  v0.1.0` (the UTC time in use, the seconds left for the current code, the version). In either version, compare the UTC time with a clock you trust (`date -u` on a computer). If it is off by whole hours, the time zone or Daylight Saving setting of the PSP is wrong, and every code will be wrong with it. *(v0.3.0)* The header shows both settings, for example `UTC-03:00  DST off`, so a wrong one shows without another clock. *(v0.2.1)* A date before 2025, as after the PSP's clock was reset, shows in amber with "clock not set?".
 
-The program only reads `OTPAUTH_KEYS`, so different versions can be installed side by side in different game folders (for example `ms0:/PSP/GAME/TOTP4PSP_V2/`). The XMB title shows the version, for example "TOTP 4 PSP v0.2.0". *(v0.4.0)* If `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC` exists, the program reads that instead and asks for its password: see "Encrypted key file" below.
+The program only reads `OTPAUTH_KEYS`, so different versions can be installed side by side in different game folders (for example `ms0:/PSP/GAME/TOTP4PSP_V2/`). The XMB title shows the version, for example "TOTP 4 PSP v0.2.0".
 
 ## Encrypted key file (v0.4.0)
 
-`OTPAUTH_KEYS` holds every secret in plain text: whoever gets the memory stick has them all. The program can read an encrypted copy instead, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, made on a computer with `tools/otpauth_enc.py` (Python 3, standard library only). Checked on the host, in PPSSPP and, on 2026-11-29, on a PSP-3000.
+After the [installation](#installation), your secrets are in `OTPAUTH_KEYS`, a plain text file. Anyone who gets the memory stick, or the PSP, can open that file on a computer and read all of them.
 
-1. Pick the password in a password manager: at least 14 random lowercase letters, or 5 random words. ASCII only, 12 to 64 characters. What protects a copied file is the length of a random password, not the encryption alone: 8 random letters fall in hours.
-2. With the memory stick mounted, encrypt the key file next to itself (the tool asks for the password twice and prints no secret):
+From v0.4.0 on you can replace it with an encrypted copy, `OTPAUTH_KEYS.ENC`, that is useless without a password. You make the copy once, on a computer. After that the PSP asks for the password every time you start the program, with its usual on-screen keyboard.
+
+It takes about ten minutes. Nothing here changes your accounts or your codes.
+
+### What you need
+
+- The program already working on your PSP with the plain `OTPAUTH_KEYS`, as in [Installation](#installation). Check that the codes are right before you go on.
+- A computer with Python 3. macOS and Linux usually have it: open a terminal and type `python3 --version`. On Windows, install it from [python.org](https://www.python.org/downloads/).
+- This repository on that computer: on its GitHub page, **Code > Download ZIP**, and unzip it. The only file used is `tools/otpauth_enc.py`. It needs nothing else installed.
+- A way to reach the memory stick from the computer: the PSP on a USB cable (**Settings > USB Connection**), or a card reader.
+
+### Step 1: choose the password
+
+The password is the whole protection, so it has to be long and random:
+
+- **14 random lowercase letters**, for example `kqzthwbnmxrpav` (do not use this one), or 5 random words.
+- Let a password manager make it up and keep it. A password you invent yourself is much easier to guess than it looks.
+- Only plain letters, digits, spaces and common symbols; no accented letters. Between 12 and 64 characters.
+
+Lowercase letters are the quickest to type on the PSP. You will type this password every time you open the program.
+
+If you forget it, nothing is lost for good: your phone authenticator still has the accounts, and you can make the key file again.
+
+### Step 2: encrypt the key file
+
+Connect the memory stick and open a terminal in the folder you unzipped. Run the line for your system, with the name or the letter of **your** memory stick in place of `PSP` or `E:`:
+
+macOS
+```
+python3 tools/otpauth_enc.py encrypt /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC
+```
+Linux
+```
+python3 tools/otpauth_enc.py encrypt /media/$USER/PSP/PSP/COMMON/OTPAUTH_KEYS /media/$USER/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC
+```
+Windows
+```
+python tools\otpauth_enc.py encrypt E:\PSP\COMMON\OTPAUTH_KEYS E:\PSP\COMMON\OTPAUTH_KEYS.ENC
+```
+
+It asks for the password twice (`Password:` and `Again:`). Nothing shows while you type; that is normal. Then it prints two lines like these:
+
+```
+5 otpauth://totp/ line(s), 0 other; 731 bytes, 12000 iterations
+SHA-256 4068e496...f2c6  /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC
+```
+
+The first number should be how many accounts you have. The new file is now on the memory stick, next to the old one. Eject the memory stick.
+
+### Step 3: try it on the PSP
+
+Start the program. Because `OTPAUTH_KEYS.ENC` exists, it now reads only that file:
+
+1. The PSP's on-screen keyboard opens, asking for "TOTP4PSP password". Type it and confirm.
+2. "Unlocking..." shows for about two seconds.
+3. Your accounts come up as before, with `ENC` next to the version at the bottom of the screen.
+
+Compare a code or two with your phone. If they match, the encrypted file works.
+
+### Step 4: remove the plain file
+
+Until you do this, the secrets are still readable on the memory stick and the password protects nothing.
+
+Do it only after step 3 worked **and** you have checked that your phone authenticator has every account.
+
+Deleting a file from a memory stick does not erase it: the bytes stay there until something is written over them, and recovery programs can bring them back. Pick one:
+
+- **Thorough.** Copy everything on the memory stick to the computer. Delete `OTPAUTH_KEYS` from that copy (keep `OTPAUTH_KEYS.ENC`). Erase the whole memory stick on the computer with a full format, not a quick one. Format it again on the PSP (**Settings > System Settings > Format Memory Stick**). Copy everything back.
+- **Quick.** Delete `OTPAUTH_KEYS` from the memory stick, then copy large files onto it (videos, anything) until it is full, and delete those.
+
+Then look for other copies: an old backup of the memory stick, or the `OTPAUTH_KEYS` you first made on the computer. They hold the same secrets.
+
+To go back at any time, delete `OTPAUTH_KEYS.ENC`: the program reads `OTPAUTH_KEYS` again, as before.
+
+### Adding an account later
+
+1. Connect the memory stick and turn the encrypted file back into text, in a folder on your computer **outside** the one you unzipped (the tool refuses to write keys inside it). On macOS, for example:
    ```
-   python3 tools/otpauth_enc.py encrypt /Volumes/<stick>/PSP/COMMON/OTPAUTH_KEYS /Volumes/<stick>/PSP/COMMON/OTPAUTH_KEYS.ENC
+   python3 tools/otpauth_enc.py decrypt /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC ~/OTPAUTH_KEYS
    ```
-3. Start the program. If `OTPAUTH_KEYS.ENC` exists, it is the only file read: the PSP's on-screen keyboard asks for the password, "Unlocking..." shows for a moment, and the list comes up with `ENC` in the footer. The password is asked for every time and stored nowhere.
-4. A wrong password, or a file that was changed or damaged (the two cannot be told apart), shows "Locked" and what the attempt cost, for example `10000 iterations, 2.31 s`. Use that time to choose the iteration count: more iterations make each guess at the password slower for an attacker and the wait longer for you. Encrypt again with `--iterations N --force` until the wait is what you accept (about 2 s is a fair choice). The default, 12000, takes 1.9 s on a PSP-3000. The program refuses counts above 200000.
-5. Only when the encrypted file works, remove the plain `OTPAUTH_KEYS` from the stick. Deleting a file on a FAT stick leaves its bytes in place: overwrite the whole stick and format it again, or at least fill its free space once, and mind old backups of it.
+2. Open that file in a text editor and add the new line (the format is under [Installation](#installation)).
+3. Encrypt it back onto the memory stick. `--force` replaces the old encrypted file:
+   ```
+   python3 tools/otpauth_enc.py encrypt ~/OTPAUTH_KEYS /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC --force
+   ```
+4. Delete the text file from your computer.
 
-`verify` checks a password against a file and prints its SHA-256, to compare with the copy on the stick; `decrypt` writes the plain key file back, readable by its owner only, for adding an account. The tool refuses to read or write inside this repository.
+### If something goes wrong
 
-What it does not protect: the PSP while the program is open, a shoulder surfer (the keyboard shows what is typed), a modified `EBOOT.PBP` that records the password, or a weak password. Without `OTPAUTH_KEYS.ENC` the program reads `OTPAUTH_KEYS` exactly as before, and it still never writes to the stick. The file format and the reasoning are in [docs/arquivo-cifrado.md](docs/arquivo-cifrado.md) (in Portuguese): PBKDF2-HMAC-SHA1, an HMAC-SHA1 key stream in counter mode, and an HMAC-SHA1 over the whole file that is checked before anything is decrypted.
+| What you see | What it means | What to do |
+|---|---|---|
+| On the PSP: "Locked" and "Wrong password or damaged file" | The password does not match the file. A file damaged in copying looks the same | Press X or O and type it again, slowly. If it keeps failing, connect the memory stick and run the same line as in step 2 with `verify` in place of `encrypt` and only the `.ENC` file after it: it tells you whether the password is right |
+| On the PSP: "Locked" and "Press X or O to enter the password" | You closed the keyboard without typing | Press X or O |
+| On the PSP: "Not a valid encrypted key file" | `OTPAUTH_KEYS.ENC` is not a file made by this tool, or it is cut short | Make it again (step 2, with `--force` at the end) |
+| On the PSP: the list comes up with no keyboard and no `ENC` at the bottom | There is no `OTPAUTH_KEYS.ENC` in `PSP/COMMON`; the plain file is in use | Check the name and the folder of the file from step 2 |
+| On the computer: "the password must have 12 to 64 characters" | Too short or too long | Choose another (step 1) |
+| On the computer: "exists (--force to replace it)" | There already is an encrypted file there | Add `--force` at the end of the line if you mean to replace it |
+| On the computer: "inside the TOTP4PSP repository" | One of the files is in the folder you unzipped | Use a file on the memory stick or elsewhere on the computer |
+
+### What it protects, and what it does not
+
+It protects the secrets when someone else has the memory stick or the PSP, including when they copy the file and try passwords on a fast computer: with 14 random lowercase letters that takes far longer than a lifetime. With 8, a few hours.
+
+It does not protect:
+
+- a PSP left on with the program open: the codes are on the screen;
+- the password from someone watching: the keyboard shows what you type;
+- against a tampered program: someone who can write to your memory stick can replace `EBOOT.PBP` with one that records the password;
+- anything, while the plain `OTPAUTH_KEYS` or a backup of it still exists.
+
+The program still never writes to the memory stick, and without `OTPAUTH_KEYS.ENC` it behaves exactly as before.
+
+### For the curious: the wait, and how it works
+
+The two seconds of "Unlocking..." are deliberate. Turning the password into a key is made slow (12000 rounds by default, 1.9 s on a PSP-3000) so that someone trying billions of passwords pays that cost on every try. After a wrong password the PSP shows the count and the time it took, for example `12000 iterations, 1.89 s`. To trade a longer wait for more protection, add `--iterations N` to the `encrypt` line; the program accepts up to 200000. Doubling the wait helps much less than one more letter in the password.
+
+The key comes from PBKDF2-HMAC-SHA1; the text is encrypted with an HMAC-SHA1 key stream in counter mode; an HMAC-SHA1 over the whole file is checked before anything is decrypted, so a wrong password or a changed file never shows wrong codes. The tool uses only Python's standard library, and the host tests check the C code against it. The file format, byte by byte, and the reasoning are in [docs/arquivo-cifrado.md](docs/arquivo-cifrado.md) (in Portuguese). Checked on the host, in PPSSPP and, on 2026-11-29, on a PSP-3000.
 
 ## OTP Parameters
 

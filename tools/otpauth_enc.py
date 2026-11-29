@@ -64,7 +64,11 @@ def decrypt_bytes(file, password):
 
 
 def outside_repo(path):
-    if os.path.commonpath([REPO, os.path.realpath(path)]) == REPO:
+    try:
+        inside = os.path.commonpath([REPO, os.path.realpath(path)]) == REPO
+    except ValueError:  # Windows: another drive, so not in here
+        inside = False
+    if inside:
         sys.exit(f"{path}: inside the TOTP4PSP repository; keep real key files out of it")
     return path
 
