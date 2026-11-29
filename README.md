@@ -228,7 +228,7 @@ Prerequisites: a working installation of the [PSPDEV toolchain](https://pspdev.g
 
 The project uses the PSPSDK `build.mak`, not CMake. `make` overwrites the `EBOOT.PBP` and `totp_4_psp.elf` that are committed in the repository. The committed `totp_4_psp.elf` was built with `-ffile-prefix-map` so it carries no local paths; it strips to the same program (`DATA.PSP` inside the `EBOOT.PBP`) byte for byte.
 
-Every release of this fork, v0.1.0 to v0.5.0, was built with:
+Every release of this fork, v0.1.0 to v0.5.1, was built with:
 
 | | |
 |---|---|
