@@ -12,7 +12,6 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
-#include "hmac-sha1/src/hmac/hmac.h"
 #include "base32/base32.h"
 #include "totp.h"
 #include "common/callback.h"
@@ -79,7 +78,7 @@ enum LOCK
 #define RING_X        422
 #define RING_IN       22
 #define RING_OUT      28
-#define LAST_SECONDS  5       // the ring turns amber when this few seconds are left
+#define LAST_SECONDS  5       // the ring turns amber when this few seconds are left (a third of the period, if that is less)
 #define RING_STEPS    64      // straight pieces in the full circle
 #define RING_TIP      0.08f   // the end of the arc fades out over this many radians (2 px)
 #define AMBER_FADE    0.4f    // seconds the ring takes to turn amber
@@ -473,12 +472,23 @@ main(int argc, char **argv)
     // Account names are UTF-8 once their %XX escapes are decoded ("Caf%C3%A9")
     intraFontSetEncoding(ltn[0], INTRAFONT_STRING_UTF8);
 
+    // Demo mode: L and R held down while the program starts. It lists made-up keys on the public
+    // RFC 6238 seed, one of each kind (python3 test/demo.py gives the same codes), and reads no key
+    // file at all: for seeing a kind of key on a PSP without a real one.
+    int demo = 0;
+#if defined(UI_DEMO)
+    demo = 1;
+#elif !defined(UI_PREVIEW)
+    for (i = 0; i < 4; i++) sceCtrlReadBufferPositive(&buttonInput, 1);   // the first samples can be empty
+    demo = (buttonInput.Buttons & (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER);
+#endif
+
     printf("Reading OTPauth keys...");
     // An encrypted key file, if there is one, is the only one read: the plain one is ignored then
     size_t encLen = 0;
-    uint8_t *encData = enc_load(encfile, &encLen);
+    uint8_t *encData = demo ? NULL : enc_load(encfile, &encLen);
     int lock = encData == NULL ? LOCK_NONE : enc_check(encData, encLen) == ENC_OK ? LOCK_ASK : LOCK_INVALID;
-    struct OTPKey *head = lock == LOCK_NONE ? readOTPFile(otpfile) : NULL;
+    struct OTPKey *head = demo ? totp_demo() : lock == LOCK_NONE ? readOTPFile(otpfile) : NULL;
     // The plain key file still on the card next to the encrypted one: the footer says so, because
     // until it is gone the encrypted one protects nothing
     int plainPresent = 0;
@@ -549,31 +559,6 @@ main(int argc, char **argv)
 
         time_t now = 0;
         sceKernelLibcTime(&now);
-        // The ring and the seconds are those of the selected key: its period is its own
-        int period = head != NULL ? periodOf(keys[selected]) : TOTP_PERIOD;
-        int secondsLeft = period - now % period;
-
-        // The ring moves every frame, not once a second. The fraction of the second is timed
-        // with the system's microsecond counter from the frame in which `now` last changed
-        // (unknown until the first change: 0), so it is never ahead of `now`.
-        SceInt64 tick = sceKernelGetSystemTimeWide();
-        if (now != ringNow)
-        {
-            if (ringNow != 0) secondStart = tick;
-            ringNow = now;
-        }
-        float fraction = secondStart < 0 ? 0 : (tick - secondStart) / 1000000.f;
-        if (fraction > 1) fraction = 1;
-        float left = secondsLeft - fraction;
-        // What is drawn slides towards that, like the list: when a new code starts, or the
-        // selection moves to a key with another period, the ring goes there instead of jumping,
-        // and it turns amber, and back, gradually
-        float amber = (LAST_SECONDS - left) / AMBER_FADE;
-        amber = amber < 0 ? 0 : amber > 1 ? 1 : amber;
-        if (shownLeft < 0) shownLeft = left / period, shownAmber = amber;
-        shownLeft += (left / period - shownLeft) * ANIM_RATE;
-        shownAmber += (amber - shownAmber) * ANIM_RATE;
-        unsigned int ringColor = mixColor(WHITE_A(255), AMBER, shownAmber);
 
         // Up/Down or the analog stick move the selection: one key per push, more while held
         sceCtrlPeekBufferPositive(&buttonInput, 1);
@@ -634,6 +619,36 @@ main(int argc, char **argv)
             selected += step;
             nameX = MARGIN;
         }
+
+        // The ring and the seconds are those of the key in the band, and its period is its own. Worked
+        // out here, after the selection moved: a frame with the old key's period would give the new
+        // key a next code of the wrong time step.
+        int period = head != NULL ? periodOf(keys[selected]) : TOTP_PERIOD;
+        int secondsLeft = period - now % period;
+        // The last seconds, for the amber: LAST_SECONDS, but at most a third of a short period
+        int lastSeconds = period / 3 < LAST_SECONDS ? period / 3 : LAST_SECONDS;
+
+        // The ring moves every frame, not once a second. The fraction of the second is timed
+        // with the system's microsecond counter from the frame in which `now` last changed
+        // (unknown until the first change: 0), so it is never ahead of `now`.
+        SceInt64 tick = sceKernelGetSystemTimeWide();
+        if (now != ringNow)
+        {
+            if (ringNow != 0) secondStart = tick;
+            ringNow = now;
+        }
+        float fraction = secondStart < 0 ? 0 : (tick - secondStart) / 1000000.f;
+        if (fraction > 1) fraction = 1;
+        float left = secondsLeft - fraction;
+        // What is drawn slides towards that, like the list: when a new code starts, or the
+        // selection moves to a key with another period, the ring goes there instead of jumping,
+        // and it turns amber, and back, gradually
+        float amber = (lastSeconds - left) / AMBER_FADE;
+        amber = amber < 0 ? 0 : amber > 1 ? 1 : amber;
+        if (shownLeft < 0) shownLeft = left / period, shownAmber = amber;
+        shownLeft += (left / period - shownLeft) * ANIM_RATE;
+        shownAmber += (amber - shownAmber) * ANIM_RATE;
+        unsigned int ringColor = mixColor(WHITE_A(255), AMBER, shownAmber);
 
         // The list shows SLOTS keys from `first` on. The selected key stays in the middle row
         // unless that would leave rows empty at the start or the end of the list: there the
@@ -708,7 +723,7 @@ main(int argc, char **argv)
 
         // Next code of the selected key once the ring turns amber (not worth caching: 5 s of one key)
         nextCode[0] = '\0';
-        if (selftestOK && head != NULL && secondsLeft <= LAST_SECONDS && totp_supported(keys[selected]))
+        if (selftestOK && head != NULL && secondsLeft <= lastSeconds && totp_supported(keys[selected]))
         {
             char raw[TOTP_CODE_SIZE];
             totp_at(keys[selected], now + period, raw);
@@ -826,9 +841,8 @@ main(int argc, char **argv)
         char skipmsg[80] = "";
         totp_clock(now, clock, sizeof(clock));
         // "ENC": the keys on screen came from the encrypted file
-        const char *version = lock == LOCK_OPEN ? "ENC  v" VERSION : "v" VERSION;
-        char *seconds = strstr(clock, "  ");   // drop the seconds left: the ring shows them
-        if (seconds != NULL) *seconds = '\0';
+        // "DEMO": the keys on screen are the made-up ones
+        const char *version = demo ? "DEMO  v" VERSION : lock == LOCK_OPEN ? "ENC  v" VERSION : "v" VERSION;
         int clockWrong = now < CLOCK_PLAUSIBLE;
         if (clockWrong) strcat(clock, "  clock not set?");
         if (num_skipped_lines > 0)
@@ -847,7 +861,7 @@ main(int argc, char **argv)
         float x = intraFontPrint(ltn[8], MARGIN, FOOT_Y + 16, clock);
         intraFontSetStyle(ltn[8], footScale, AMBER, SHADOW, 0.f, 0);
         intraFontPrint(ltn[8], x + gap, FOOT_Y + 16, skipmsg);
-        intraFontSetStyle(ltn[8], footScale, WHITE_A(255), SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
+        intraFontSetStyle(ltn[8], footScale, demo ? AMBER : WHITE_A(255), SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
         intraFontPrint(ltn[8], 480 - MARGIN, FOOT_Y + 16, version);
 
         // End drawing

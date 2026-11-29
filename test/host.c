@@ -6,6 +6,7 @@
 //                   host --reread <OTPAUTH_KEYS file>   (keys and skipped lines, read twice with totp_free() between)
 //                   host --sha 256|512 <a, hex> <b, hex>      (hash of a followed by b, in hex)
 //                   host --hmac 256|512 <key, hex> <message, hex>
+//                   host --demo <unix time>   (the demo keys, "<name> <code>", as main.c shows them)
 // Prints "<name> <code>" for each account, through the same totp_at() as main.c.
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +43,8 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--selftest") == 0) {
-        puts(totp_selftest() ? "self-test ok" : "self-test failed");
+        int n = totp_selftest();
+        n ? printf("self-test ok, %d codes\n", n) : puts("self-test failed");
         return 0;
     }
     if (argc == 4 && strcmp(argv[1], "--zone") == 0) {
@@ -57,6 +59,17 @@ int main(int argc, char **argv)
             totp_label(k, label, sizeof(label));
             puts(label);
         }
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "--demo") == 0) {
+        time_t now = (time_t)strtoll(argv[2], NULL, 10);
+        struct OTPKey *keys = totp_demo();
+        for (struct OTPKey *k = keys; k != NULL; k = k->next) {
+            char code[TOTP_CODE_SIZE];
+            totp_at(k, now, code);
+            printf("%s %s\n", k->name, code);
+        }
+        totp_free(keys);
         return 0;
     }
     if (argc == 3 && strcmp(argv[1], "--reread") == 0) {

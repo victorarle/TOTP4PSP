@@ -119,6 +119,10 @@ def parameters(expect):
         ("MD5", line(["algorithm=MD5", "digits=6", "period=30"]), "P ------\n", "fail"),
         ("9 digits", line(["algorithm=SHA1", "digits=9", "period=30"]), "P ------\n", "fail"),
         ("digits=262", line(["algorithm=SHA1", "digits=262", "period=30"]), "P ------\n", "fail"),
+        # A number with something after it is not that number (it was read as 8 before v0.5.1)
+        ("digits=8x", line(["algorithm=SHA1", "digits=8x", "period=30"]), "P ------\n", "fail"),
+        ("period=30x", line(["algorithm=SHA1", "digits=6", "period=30x"]), "P ------\n", "fail"),
+        ("digits empty", line(["algorithm=SHA1", "digits=", "period=30"]), "P ------\n", "fail"),
         ("period=0", line(["algorithm=SHA1", "digits=6", "period=0"]), "P ------\n", "fail"),
         # "nx" has the same 8-bit hash as "secret" (defect 9): it must be ignored
         ("name hashing like secret", line(["algorithm=SHA1", "digits=6", "period=30"], ["nx=!!!!!!!!"]), "P 287082\n", "fail"),
@@ -133,11 +137,11 @@ def parameters(expect):
 
 def clock(expect):
     cases = [  # time, right footer (compare with: date -u -r <time>)
-        (59, "UTC 1970-01-01 00:00:59  1 s"),
-        (60, "UTC 1970-01-01 00:01:00  30 s"),
-        (1111111109, "UTC 2005-03-18 01:58:29  1 s"),
-        (2000000000, "UTC 2033-05-18 03:33:20  10 s"),
-        (4102444800, "UTC 2100-01-01 00:00:00  30 s"),  # past 2038
+        (59, "UTC 1970-01-01 00:00:59"),
+        (60, "UTC 1970-01-01 00:01:00"),
+        (1111111109, "UTC 2005-03-18 01:58:29"),
+        (2000000000, "UTC 2033-05-18 03:33:20"),
+        (4102444800, "UTC 2100-01-01 00:00:00"),  # past 2038
     ]
     lines, failures = [], 0
     for t, right in cases:
@@ -154,7 +158,7 @@ def clock(expect):
 def checks(expect):
     """Self-test and time zone text; v0.0.1 has neither."""
     cases = [  # host arguments, right output
-        (["--selftest"], "self-test ok"),
+        (["--selftest"], "self-test ok, 16 codes"),  # the count is the point: a loop cut short prints less
         (["--zone", "-180", "0"], "UTC-03:00  DST off"),
         (["--zone", "0", "1"], "UTC+00:00  DST on"),
         (["--zone", "330", "0"], "UTC+05:30  DST off"),
@@ -170,6 +174,40 @@ def checks(expect):
         failures += not match
         lines.append(f"{'ok ' if match else 'XX '} {' '.join(args):<16} actual={actual:<5} expected={want:<5} {'' if actual == 'ok' else repr(out)[:60]}")
     return lines, failures
+
+
+def demo(expect):
+    """The demo keys: the C code against test/demo.py, which does not use it. v0.0.1 has no demo mode."""
+    import demo as py
+    instants = [59, 1111111109, 1234567890, 2000000000, 4102444800, 1764450000, 1764450029, 1764450030]
+    lines, failures = [], 0
+    want = "ok" if expect == "fixed" else "fail"
+    for t in instants:
+        p = subprocess.run([HOST, "--demo", str(t)], capture_output=True, env=ENV)
+        out = p.stdout.decode().splitlines() if p.returncode == 0 else ["crash"]
+        actual = "ok" if out == py.demo_codes(t) else "fail"
+        match = actual == want
+        failures += not match
+        lines.append(f"{'ok ' if match else 'XX '} demo keys at t={t:<11} actual={actual:<5} expected={want:<5} {'' if actual == 'ok' else repr(out)[:60]}")
+    return lines, failures
+
+
+def consistency(expect):
+    """The version is the same in main.c, in the Makefile (the title of the EBOOT) and in the EBOOT.PBP the
+    README says is in the repository, which is the file whose SHA-256 it gives. Does not depend on the build."""
+    root = os.path.join(HERE, "..")
+    read = lambda f: open(os.path.join(root, f), "rb").read()
+    main = re.search(rb'#define VERSION "([0-9.]+)"', read("main.c"))
+    title = re.search(rb"PSP_EBOOT_TITLE = TOTP 4 PSP v([0-9.]+)", read("Makefile"))
+    status = re.search(rb"The `EBOOT.PBP` in this repository is v([0-9.]+) \(SHA-256 `([0-9a-f]{64})`\)", read("README.md"))
+    eboot = read("EBOOT.PBP")
+    results = [
+        ("VERSION in main.c = title in the Makefile", bool(main and title and main.group(1) == title.group(1)), f"{main and main.group(1)} / {title and title.group(1)}"),
+        ("README gives the SHA-256 of EBOOT.PBP", bool(status and status.group(2).decode() == hashlib.sha256(eboot).hexdigest()), ""),
+        ("README version = the title inside EBOOT.PBP", bool(status and b"TOTP 4 PSP v" + status.group(1) in eboot), f"README says v{status and status.group(1).decode()}"),
+    ]
+    lines = [f"{'ok ' if ok else 'XX '} {name:<44} {'' if ok else detail[:70]}" for name, ok, detail in results]
+    return lines, sum(not ok for _, ok, _ in results)
 
 
 def labels(expect):
@@ -503,7 +541,8 @@ if __name__ == "__main__":
     total = 0
     for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks), ("Issuer in the label", labels),
                      ("Encrypted key file", encrypted), ("Mac tool (tools/otpauth_enc.py)", tool),
-                     ("SHA-256, SHA-512 and HMAC (sha2.c)", sha2), ("Algorithms, digits and periods", algorithms)):
+                     ("SHA-256, SHA-512 and HMAC (sha2.c)", sha2), ("Algorithms, digits and periods", algorithms),
+                     ("Demo keys (against test/demo.py)", demo), ("Version, EBOOT and README agree", consistency)):
         ls, fl = f(a.expect)
         print(f"\n{title}  [expect: {a.expect}]")
         print("\n".join(ls))

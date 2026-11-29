@@ -7,6 +7,14 @@
 
 #include "sha2.h"
 
+// Zero memory in a way the compiler may not drop: the blocks below hold the key, or words made from it
+static void
+wipe(void *p, size_t n)
+{
+    volatile uint8_t *v = p;
+    while (n--) *v++ = 0;
+}
+
 #define ROR32(x, n) ((x) >> (n) | (x) << (32 - (n)))
 #define ROR64(x, n) ((x) >> (n) | (x) << (64 - (n)))
 
@@ -86,8 +94,11 @@ sha256(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen, uint8_t out
             s[0] = t1 + t2;
         }
         for (i = 0; i < 8; i++) h[i] += s[i];
+        wipe(w, sizeof(w));
+        wipe(s, sizeof(s));
     }
     for (i = 0; i < 32; i++) out[i] = (uint8_t)(h[i / 4] >> (24 - 8 * (i % 4)));
+    wipe(h, sizeof(h));
 }
 
 void
@@ -117,8 +128,11 @@ sha512(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen, uint8_t out
             s[0] = t1 + t2;
         }
         for (i = 0; i < 8; i++) h[i] += s[i];
+        wipe(w, sizeof(w));
+        wipe(s, sizeof(s));
     }
     for (i = 0; i < 64; i++) out[i] = (uint8_t)(h[i / 8] >> (56 - 8 * (i % 8)));
+    wipe(h, sizeof(h));
 }
 
 typedef void (*Hash)(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *);
@@ -139,6 +153,9 @@ hmac(Hash hash, size_t block, size_t size, const uint8_t *key, size_t keyLen, co
     hash(pad, block, msg, msgLen, inner);
     for (i = 0; i < block; i++) pad[i] = k[i] ^ 0x5c;
     hash(pad, block, inner, size, out);
+    wipe(k, sizeof(k));
+    wipe(pad, sizeof(pad));
+    wipe(inner, sizeof(inner));
 }
 
 void

@@ -9,7 +9,6 @@
 #include <time.h>
 
 #include "totp.h"
-#include "hmac-sha1/src/hmac/hmac.h"
 #include "hmac-sha1/src/sha/sha.h"
 #include "sha2.h"
 #include "base32/base32.h"
@@ -25,8 +24,10 @@ int num_skipped_lines = 0;
 static uint8_t
 parseByte(const char *value)
 {
-    long v = strtol(value, NULL, 10);
-    return (v < 1 || v > 255) ? 0 : (uint8_t)v;
+    char *end;
+    long v = strtol(value, &end, 10);
+    // All of it must be the number: "8x" is not 8
+    return (end == value || *end != '\0' || v < 1 || v > 255) ? 0 : (uint8_t)v;
 }
 
 // Decode %XX escapes in place, as in the label and the values of an exported URI
@@ -174,6 +175,7 @@ readOTPStream(FILE *filePointer)
         num_otp_keys += 1;
     }
 
+    totp_wipe(buffer, sizeof(buffer));
     fclose(filePointer);
     return head;
 }
@@ -391,7 +393,7 @@ hashSize(const struct OTPKey *key)
 }
 
 // Last `digits` decimal digits, 6 to 8 (see totp_supported)
-uint32_t
+static uint32_t
 mod_hotp(uint32_t bin_code, int digits)
 {
     uint32_t m = 1000000;
@@ -400,8 +402,8 @@ mod_hotp(uint32_t bin_code, int digits)
 }
 
 // RFC 4226 5.3: HMAC of the counter with the key's algorithm, cut to 31 bits.
-// Only for a key that totp_supported() accepts.
-int
+// Only for a key that totp_supported() accepts, which is why it is not part of totp.h.
+static int
 calcToken(const struct OTPKey *key, uint64_t counter)
 {
     uint8_t text[8];
@@ -423,8 +425,12 @@ calcToken(const struct OTPKey *key, uint64_t counter)
         hmac_sha512(secret, key->secret_len, text, 8, output);
     else
     {
+        // The HMAC of the encrypted file code above: it wipes the key blocks it makes
+        HmacKey h;
         outLen = 20;
-        hmac_sha1(secret, key->secret_len, text, 8, output, &outLen);
+        hmacKey(&h, secret, key->secret_len);
+        hmacRun(&h, text, 8, NULL, 0, output);
+        totp_wipe(&h, sizeof(h));
     }
 
     int offset = output[outLen-1] & 0xf;
@@ -434,6 +440,7 @@ calcToken(const struct OTPKey *key, uint64_t counter)
         | (output[offset+2] & 0xff) <<  8
         | (output[offset+3] & 0xff);
 
+    totp_wipe(output, sizeof(output));
     return bin_code;
 }
 
@@ -457,10 +464,15 @@ totp_at(const struct OTPKey *key, time_t now, char out[TOTP_CODE_SIZE])
         strcpy(out, "------");
 }
 
-// RFC 6238 appendix B: the public seeds and four instants with their codes, through the same code
-// function as the real keys. SHA1 cut to 6 digits, which is what most keys are, then the three
-// algorithms with 8. The seeds are given as bytes, so Base32 decoding is left to the host tests
-// (in Base32 the secret scanner would flag them).
+// The public seed of RFC 6238 appendix B: "1234567890" over and over, 64 bytes; SHA-1 takes the
+// first 20, SHA-256 the first 32. Given as bytes, so that Base32 decoding is left to the host tests
+// (in Base32 the secret scanner would flag it).
+static const char RFC_SEED[] = "1234567890123456789012345678901234567890123456789012345678901234";
+
+// RFC 6238 appendix B: the seeds and four instants with their codes, through the same code function
+// as the real keys. SHA1 cut to 6 digits, which is what most keys are, then the three algorithms
+// with 8. Returns how many codes it checked, TOTP_SELFTEST_CODES, or 0 if any was wrong: a loop
+// that stops early cannot pass for the whole.
 int
 totp_selftest(void)
 {
@@ -477,13 +489,12 @@ totp_selftest(void)
         {"SHA256", 32, 8, {"46119246", "68084774", "91819424", "90698825"}},
         {"SHA512", 64, 8, {"90693936", "25091201", "93441116", "38618901"}},
     };
-    char seed[] = "1234567890123456789012345678901234567890123456789012345678901234";
-    size_t i, j;
+    size_t i, j, checked = 0;
     for (i = 0; i < sizeof(set) / sizeof(set[0]); i++)
     {
         struct OTPKey key = {0};
         key.algorithm = (char *)set[i].algorithm;
-        key.secret = seed;
+        key.secret = (char *)RFC_SEED;
         key.secret_len = set[i].seedLen;
         key.digits = set[i].digits;
         key.period = DEFAULT_PERIOD;
@@ -493,9 +504,50 @@ totp_selftest(void)
             totp_at(&key, times[j], out);
             if (strcmp(out, set[i].code[j]) != 0)
                 return 0;
+            checked++;
         }
     }
-    return 1;
+    return checked == TOTP_SELFTEST_CODES ? (int)checked : 0;
+}
+
+// Demo keys: one of each kind this program computes, on the public RFC seed, for seeing every kind on
+// a PSP without touching the real keys (hold L and R while the program starts). Not a Base32 URI: built
+// directly, like the self-test's keys.
+struct OTPKey *
+totp_demo(void)
+{
+    static const struct
+    {
+        const char *name, *algorithm;
+        int seedLen, digits, period;
+    } demo[] = {
+        {"RFC test SHA1 6 digits", "SHA1", 20, 6, 30},
+        {"RFC test SHA1 8 digits", "SHA1", 20, 8, 30},
+        {"RFC test SHA256 8 digits", "SHA256", 32, 8, 30},
+        {"RFC test SHA512 8 digits", "SHA512", 64, 8, 30},
+        {"RFC test SHA1 60 s", "SHA1", 20, 6, 60},
+        {"RFC test SHA256 7 digits", "SHA256", 32, 7, 30},
+        {"RFC test SHA512 10 s", "SHA512", 64, 6, 10},
+    };
+    struct OTPKey *head = NULL, **cur = &head;
+    size_t i;
+    num_otp_keys = 0;
+    num_skipped_lines = 0;
+    for (i = 0; i < sizeof(demo) / sizeof(demo[0]); i++)
+    {
+        struct OTPKey *key = calloc(1, sizeof(struct OTPKey));
+        key->name = strdup(demo[i].name);
+        key->algorithm = strdup(demo[i].algorithm);
+        key->secret = malloc(demo[i].seedLen);
+        memcpy(key->secret, RFC_SEED, demo[i].seedLen);
+        key->secret_len = demo[i].seedLen;
+        key->digits = demo[i].digits;
+        key->period = demo[i].period;
+        *cur = key;
+        cur = &key->next;
+        num_otp_keys += 1;
+    }
+    return head;
 }
 
 // What the band shows for a key: its name, with the issuer in front ("Issuer: name") unless
@@ -529,5 +581,5 @@ totp_clock(time_t now, char *out, size_t size)
     char stamp[24];
     gmtime_r(&now, &utc);
     strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &utc);
-    snprintf(out, size, "UTC %s  %d s", stamp, (int)(TOTP_PERIOD - now % TOTP_PERIOD));
+    snprintf(out, size, "UTC %s", stamp);
 }

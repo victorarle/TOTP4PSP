@@ -1,7 +1,8 @@
 #!/bin/sh
 # Look at the screen without a PSP: build with -DUI_PREVIEW and run it in PPSSPP.
 #
-#   source env.sh && sh test/preview.sh          (ENC=1 sh test/preview.sh: with an encrypted key file)
+#   source env.sh && sh test/preview.sh          (ENC=1 sh test/preview.sh: with an encrypted key file;
+#                                                  DEMO=1 sh test/preview.sh: the demo keys)
 #
 # Works in a temporary copy of the tree, so the tracked EBOOT.PBP is not rebuilt, and gives
 # PPSSPP a home directory of its own, so your PPSSPP settings and memory stick are not touched.
@@ -28,8 +29,7 @@ mkdir -p "$work/build" "$card/PSP/GAME/TOTP4PSP" "$card/PSP/COMMON" "$card/PSP/S
 (cd "$src" && git ls-files -z | tar -cf - --null -T -) | tar -xf - -C "$work/build"
 cp -R "$src/hmac-sha1/src" "$work/build/hmac-sha1/"
 rm -f "$work/build/EBOOT.PBP" "$work/build"/*.elf   # the tracked release build: make must not take it as up to date
-make -C "$work/build" CC="psp-gcc -DUI_PREVIEW" OBJS="main.o totp.o sha2.o \
-    ./hmac-sha1/src/hmac/hmac_sha1.o ./hmac-sha1/src/sha/sha1.o ./base32/base32.o ./common/callback.o \
+make -C "$work/build" CC="psp-gcc -DUI_PREVIEW${DEMO:+ -DUI_DEMO}" FONT_OBJS="\
     ./intrafont031g/libraries/graphics.o ./intrafont031g/libraries/framebuffer.o \
     $(psp-config --psp-prefix)/lib/libintrafont.a" >"$work/build.log" 2>&1 || { tail -20 "$work/build.log"; exit 1; }
 cp "$work/build/EBOOT.PBP" "$card/PSP/GAME/TOTP4PSP/"

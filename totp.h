@@ -56,8 +56,6 @@ uint32_t enc_iterations(const uint8_t *file);
 // ENC_OK: the password is right and the text is now at file + ENC_HEADER, len - ENC_HEADER - ENC_TAG
 // bytes of it. ENC_BAD_MAC: wrong password or changed file, nothing decrypted.
 int enc_open(uint8_t *file, size_t len, const char *password, size_t passwordLen);
-uint32_t mod_hotp(uint32_t bin_code, int digits);
-int calcToken(const struct OTPKey *key, uint64_t counter);
 // 1 for SHA1, SHA256 or SHA512 with 6 to 8 digits and a period of 1 to 255 s
 int totp_supported(const struct OTPKey *key);
 // The key's code at the time `now`, as many digits as the key asks for, in its own time step
@@ -66,11 +64,16 @@ int totp_supported(const struct OTPKey *key);
 void totp_at(const struct OTPKey *key, time_t now, char out[TOTP_CODE_SIZE]);
 // Name to show for the selected key: "Issuer: name", or the name alone if it already says the issuer
 void totp_label(const struct OTPKey *key, char *out, size_t size);
-// 1 if this build computes the RFC 6238 test vectors right (SHA1, SHA256, SHA512), 0 if not
+// The RFC 6238 test vectors this build computes: SHA1 at 6 and 8 digits, SHA256, SHA512, four instants each
+#define TOTP_SELFTEST_CODES 16
+// TOTP_SELFTEST_CODES if every one of them is computed right, 0 if not
 int totp_selftest(void);
+// Seven made-up keys on the public RFC 6238 seed, one of each kind (see test/demo.py), as the list
+// main.c shows in demo mode; free with totp_free()
+struct OTPKey *totp_demo(void);
 // "UTC-03:00  DST off" for the header (size >= 24)
 void totp_zone(int minutes, int dst, char *out, size_t size);
-// "UTC YYYY-MM-DD HH:MM:SS  N s" for the footer (size >= 32)
+// "UTC YYYY-MM-DD HH:MM:SS" for the footer (size >= 24)
 void totp_clock(time_t now, char *out, size_t size);
 
 #endif
