@@ -13,7 +13,7 @@ LIBS = -lpspgum -lpspgu -lpng -lz -lm -lpsputility -lpsppower
 LDFLAGS = 
 
 EXTRA_TARGETS = EBOOT.PBP
-PSP_EBOOT_TITLE = TOTP 4 PSP v0.3.2
+PSP_EBOOT_TITLE = TOTP 4 PSP v0.4.0
 PSP_EBOOT_ICON = ICON0.PNG
 
 PSPSDK=$(shell psp-config --pspsdk-path)
