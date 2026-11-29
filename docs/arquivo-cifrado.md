@@ -344,3 +344,16 @@ Mudanças depois do lançamento da v0.4.0, testadas pelo Victor no PSP-3000 em 2
 - **Aviso de texto puro.** Enquanto `OTPAUTH_KEYS` existir ao lado do `.ENC`, o rodapé mostra "plain key file present" em âmbar: a proteção só existe depois da fase C da seção 9.
 - **Derivação mais rápida.** Só o SHA-1 (`sha1.o`, `hmac_sha1.o`) passou a ser compilado com `-O2 -fno-strict-aliasing`; o resto continua em `-O0`. A derivação roda no clock máximo (`scePowerSetClockFrequency(333, 333, 166)`) e o clock anterior volta depois. O autoteste da RFC 6238 ao abrir cobre o SHA-1 otimizado. **Medido: 12.000 iterações em 0,53 s a 334 MHz**, cerca de 22.600 por segundo, 3,6 vezes a v0.4.0 (6.300 por segundo). Para 1,9 s a conta dá 43.019; **padrão novo da ferramenta: 43.000**. A tela de senha errada mostra o clock junto do tempo. A v0.4.0 abre um arquivo de 43.000 iterações em cerca de 7 s; o teto de 200.000 leva cerca de 9 s na v0.4.1.
 - **`otpauth_enc.py add`.** Acrescenta uma linha `otpauth://totp/` a um `.ENC` sem gravar texto puro no disco: decifra na memória, pede a linha sem eco, recusa linha repetida ou que o PSP não leria, e grava com sal novo, mesma senha e mesmo número de iterações. Substitui, para acrescentar, o caminho `decrypt`, editar, `encrypt` da seção 7.
+
+## 12. v0.5.1: memória limpa depois de travar (29/11/2026)
+
+A v0.4.1 apagava a lista de contas ao travar (`totp_free`), mas o cálculo de cada código deixava restos do segredo na pilha. A v0.5.1 fecha o que o programa alcança:
+
+- O HMAC-SHA1 do código TOTP passou a usar o `hmacKey`/`hmacRun` deste arquivo (os mesmos do PBKDF2), que zeram os blocos de chave que fazem. O `hmac_sha1.c` do submódulo, que não zerava o `buf` com o segredo, saiu do build; do submódulo fica só o `sha1.c`, cujo `SHA1_Final` zera o próprio contexto.
+- `sha2.c`: o HMAC zera `k`, `pad` e `inner`; o SHA-256 e o SHA-512 zeram a tabela de palavras `w`, as variáveis de trabalho e o estado `h`.
+- `readOTPStream` zera o `buffer[2048]` da última linha lida, que tem o segredo em Base32.
+- `calcToken` zera a saída do HMAC.
+
+O que continua fora do alcance do programa: cópias que as bibliotecas do PSP guardam (teclado do sistema, `stdio`), e o resto de pilha de funções do sistema. Resto de pilha não se prova no Mac; vale a leitura, e a revisão de segurança independente (sessão `totp4psp-revisao`) olha isso.
+
+Também mudou o código do cálculo: `calcToken` e `mod_hotp` deixaram de ser públicos (só `totp_at`, que confere `totp_supported`, está em `totp.h`), e `parseByte` só aceita número inteiro (`digits=8x` deixou de valer 8).
