@@ -7,7 +7,7 @@ The user must provide their own OTPAUTH_KEYS file with each line as a seperate T
 
 Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPSFSC-k?t=2512s
 
-> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), the issuer and the battery charge on screen (v0.3.1), a smoother countdown ring (v0.3.2), and a key file encrypted with a password (v0.4.0); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)*, *(v0.3.1)*, *(v0.3.2)* or *(v0.4.0)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
+> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), the issuer and the battery charge on screen (v0.3.1), a smoother countdown ring (v0.3.2), and a key file encrypted with a password (v0.4.0) that locks again (v0.4.1); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)*, *(v0.3.1)*, *(v0.3.2)*, *(v0.4.0)* or *(v0.4.1)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
 
 ## What the fork changes
 | v0.0.1 | This fork |
@@ -22,9 +22,9 @@ Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPS
 | A plain list of small codes; Up/Down scroll it | *(v0.2.0)* The selected key in a band, with large digits and a countdown ring; the D-pad or the analog stick slide to the next key. *(v0.3.0)* In the last 5 seconds, the next code shows next to the ring. *(v0.3.1)* The header shows the battery charge. *(v0.3.2)* The ring moves every frame and fills up again smoothly when a new code starts |
 | Account names show URI escapes as written (`Issuer%3Ame%40example.com`) | *(v0.2.1)* Escapes are decoded, and accented names show their accents. *(v0.3.1)* The selected key shows its `issuer` in front of the name |
 | A PSP whose clock was reset gives wrong codes with no sign of it | *(v0.2.1)* A date before 2025 shows in amber with "clock not set?" |
-| The key file is plain text: whoever gets hold of the memory stick can read every secret in it | *(v0.4.0)* The key file can be encrypted with a password, which the PSP asks for when the program starts. See [Encrypted key file](#encrypted-key-file-v040) |
+| The key file is plain text: whoever gets hold of the memory stick can read every secret in it | *(v0.4.0)* The key file can be encrypted with a password, which the PSP asks for when the program starts. *(v0.4.1)* Triangle locks the keys again, and so does the PSP going to sleep; the screen warns while the plain file is still on the memory stick. See [Encrypted key file](#encrypted-key-file-v040) |
 
-**Status:** v0.1.0 was tested on a PSP with custom firmware on 2026-11-26: five accounts, among them one with a 64-byte secret, match a phone authenticator, and a real login used a code read from the PSP. The same 64-byte account shows a wrong code on the original v0.0.1; the footer's UTC time matches the computer's. v0.2.0 was tested on the same PSP on 2026-11-26: the accounts match, and the new screen, the D-pad, the analog stick and the slide work; v0.2.1 was checked there too before release, and v0.3.0, v0.3.1 and v0.3.2 on 2026-11-29 (time zone, next code, issuer, battery, the ring). The encrypted key file of v0.4.0 was checked there on 2026-11-29 too, in a build that differs from the released one only in the version number: the keyboard opens, a wrong password is refused, the right one brings up the same codes. The `EBOOT.PBP` in this repository is v0.4.0 (SHA-256 `db16d04b431c8f534cd3450f0ef6f0eac5e1b8f276b91b840a0ac41706fcca5b`): the build checked on the PSP, with the version number set. The code computation is the same as in v0.1.0; the key file is read the same way too, except that v0.2.1 decodes `%XX` escapes in account names and v0.4.0 reads the encrypted copy when there is one. Earlier binaries are in the history at tags `v0.3.2` (`c6e18bf9de31cd196c42c46934a445e38df3d1b45224a59c317947a60a7c5d35`), `v0.3.1` (`95f882be4039531b3ce55d43afc5e9985736fde201861a86b813db13078a87fc`), `v0.3.0` (`67cc1b2919be07a2eb04f5a14c61ac0ee3113c980a16e1be7dd8737971c2aade`), `v0.2.1` (`2f2b2e74c786bc5b1464e045b468a91bff8b6f6ab06ab2c67984090571d2a70d`), `v0.2.0` (`8dd155dca9c0acfb9c165bb7745dc86908f1c5eb1aa464b1148da56a4e4d4f95`), `v0.1.0` (`1da1c460277ebfcaaf1b2a97a0e798260ab157be55d0421f50101a4e2048121d`, no icon) and `v0.0.1`.
+**Status:** v0.1.0 was tested on a PSP with custom firmware on 2026-11-26: five accounts, among them one with a 64-byte secret, match a phone authenticator, and a real login used a code read from the PSP. The same 64-byte account shows a wrong code on the original v0.0.1; the footer's UTC time matches the computer's. v0.2.0 was tested on the same PSP on 2026-11-26: the accounts match, and the new screen, the D-pad, the analog stick and the slide work; v0.2.1 was checked there too before release, and v0.3.0, v0.3.1 and v0.3.2 on 2026-11-29 (time zone, next code, issuer, battery, the ring). The encrypted key file of v0.4.0 was checked there on 2026-11-29 too, in a build that differs from the released one only in the version number: the keyboard opens, a wrong password is refused, the right one brings up the same codes. v0.4.1 (locking again, the plain file warning, a faster password check, `add` in the tool) is checked on the host and in PPSSPP only, not yet on a PSP. The `EBOOT.PBP` in this repository is v0.4.0 (SHA-256 `db16d04b431c8f534cd3450f0ef6f0eac5e1b8f276b91b840a0ac41706fcca5b`): the build checked on the PSP, with the version number set. The code computation is the same as in v0.1.0; the key file is read the same way too, except that v0.2.1 decodes `%XX` escapes in account names and v0.4.0 reads the encrypted copy when there is one. Earlier binaries are in the history at tags `v0.3.2` (`c6e18bf9de31cd196c42c46934a445e38df3d1b45224a59c317947a60a7c5d35`), `v0.3.1` (`95f882be4039531b3ce55d43afc5e9985736fde201861a86b813db13078a87fc`), `v0.3.0` (`67cc1b2919be07a2eb04f5a14c61ac0ee3113c980a16e1be7dd8737971c2aade`), `v0.2.1` (`2f2b2e74c786bc5b1464e045b468a91bff8b6f6ab06ab2c67984090571d2a70d`), `v0.2.0` (`8dd155dca9c0acfb9c165bb7745dc86908f1c5eb1aa464b1148da56a4e4d4f95`), `v0.1.0` (`1da1c460277ebfcaaf1b2a97a0e798260ab157be55d0421f50101a4e2048121d`, no icon) and `v0.0.1`.
 
 ## Prerequisites
 
@@ -128,6 +128,8 @@ Start the program. Because `OTPAUTH_KEYS.ENC` exists, it now reads only that fil
 
 Compare a code or two with your phone. If they match, the encrypted file works.
 
+*(v0.4.1)* Triangle locks the keys again, and so does putting the PSP to sleep: they are wiped from memory and the password is asked for the next time. Until step 4 is done, the bottom of the screen says "plain key file present" in amber.
+
 ### Step 4: remove the plain file
 
 Until you do this, the secrets are still readable on the memory stick and the password protects nothing.
@@ -145,6 +147,12 @@ To go back at any time, delete `OTPAUTH_KEYS.ENC`: the program reads `OTPAUTH_KE
 
 ### Adding an account later
 
+*(v0.4.1)* One line does it, with no text file left on the computer. It asks for the password and then for the new line (the format is under [Installation](#installation)); neither shows while you type or paste. On macOS, for example:
+```
+python3 tools/otpauth_enc.py add /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC
+```
+The password and the iteration count stay as they were. The longer way still works, and is the way to remove or change an account:
+
 1. Connect the memory stick and turn the encrypted file back into text, in a folder on your computer **outside** the one you unzipped (the tool refuses to write keys inside it). On macOS, for example:
    ```
    python3 tools/otpauth_enc.py decrypt /Volumes/PSP/PSP/COMMON/OTPAUTH_KEYS.ENC ~/OTPAUTH_KEYS
@@ -161,7 +169,7 @@ To go back at any time, delete `OTPAUTH_KEYS.ENC`: the program reads `OTPAUTH_KE
 | What you see | What it means | What to do |
 |---|---|---|
 | On the PSP: "Locked" and "Wrong password or damaged file" | The password does not match the file. A file damaged in copying looks the same | Press X or O and type it again, slowly. If it keeps failing, connect the memory stick and run the same line as in step 2 with `verify` in place of `encrypt` and only the `.ENC` file after it: it tells you whether the password is right |
-| On the PSP: "Locked" and "Press X or O to enter the password" | You closed the keyboard without typing | Press X or O |
+| On the PSP: "Locked" and "Press X or O to enter the password" | You closed the keyboard without typing. *(v0.4.1)* Or the keys were locked again, by Triangle or by the PSP going to sleep | Press X or O |
 | On the PSP: "Not a valid encrypted key file" | `OTPAUTH_KEYS.ENC` is not a file made by this tool, or it is cut short | Make it again (step 2, with `--force` at the end) |
 | On the PSP: the list comes up with no keyboard and no `ENC` at the bottom | There is no `OTPAUTH_KEYS.ENC` in `PSP/COMMON`; the plain file is in use | Check the name and the folder of the file from step 2 |
 | On the computer: "the password must have 12 to 64 characters" | Too short or too long | Choose another (step 1) |
@@ -174,7 +182,7 @@ It protects the secrets when someone else has the memory stick or the PSP, inclu
 
 It does not protect:
 
-- a PSP left on with the program open: the codes are on the screen;
+- a PSP left on with the program open: the codes are on the screen (*(v0.4.1)* Triangle locks them, and so does putting the PSP to sleep);
 - the password from someone watching: the keyboard shows what you type;
 - against a tampered program: someone who can write to your memory stick can replace `EBOOT.PBP` with one that records the password;
 - anything, while the plain `OTPAUTH_KEYS` or a backup of it still exists.
@@ -184,6 +192,8 @@ The program still never writes to the memory stick, and without `OTPAUTH_KEYS.EN
 ### For the curious: the wait, and how it works
 
 The two seconds of "Unlocking..." are deliberate. Turning the password into a key is made slow (12000 rounds by default, 1.9 s on a PSP-3000) so that someone trying billions of passwords pays that cost on every try. After a wrong password the PSP shows the count and the time it took, for example `12000 iterations, 1.89 s`. To trade a longer wait for more protection, add `--iterations N` to the `encrypt` line; the program accepts up to 200000. Doubling the wait helps much less than one more letter in the password.
+
+*(v0.4.1)* That step runs faster than in v0.4.0: SHA-1 is compiled with optimisation, and the CPU runs at 333 MHz while it lasts. The line after a wrong password also shows the clock, as in `12000 iterations, 1.89 s at 333 MHz`, and with the time it shows you can raise `--iterations` for the same two seconds. Not timed on a PSP yet.
 
 The key comes from PBKDF2-HMAC-SHA1; the text is encrypted with an HMAC-SHA1 key stream in counter mode; an HMAC-SHA1 over the whole file is checked before anything is decrypted, so a wrong password or a changed file never shows wrong codes. The tool uses only Python's standard library, and the host tests check the C code against it. The file format, byte by byte, and the reasoning are in [docs/arquivo-cifrado.md](docs/arquivo-cifrado.md) (in Portuguese). Checked on the host, in PPSSPP and, on 2026-11-29, on a PSP-3000.
 
@@ -238,7 +248,9 @@ This builds `test/host` with AddressSanitizer and UndefinedBehaviorSanitizer and
 - the footer text
 - the self-test against the RFC 6238 vectors and the time zone text (v0.3.0)
 - the label with the issuer (v0.3.1)
-- the encrypted key file (v0.4.0): PBKDF2 against RFC 6070 and Python's `hashlib`, a file made by `tools/otpauth_enc.py` read back by the C code, a wrong password, the file cut at every length and with one bit changed in every byte, and the tool's own refusals
+- the encrypted key file (v0.4.0): PBKDF2 against RFC 6070 and Python's `hashlib`, a file made by `tools/otpauth_enc.py` read back by the C code, a wrong password, the file cut at every length and with one bit changed in every byte, and the tool's own refusals; *(v0.4.1)* the keys freed and read again, as when locking, and the tool's `add`
+
+*(v0.4.1)* GitHub runs these tests on every push (`.github/workflows/test.yml`).
 
 `python3 test/run.py --host <binary> --expect v0.0.1` runs the same cases against a binary built from the unfixed code and expects exactly the v0.0.1 defects, which shows that the test can see them.
 
@@ -252,7 +264,7 @@ The host test uses the host C library; the PSP uses newlib. It covers the logic,
 source env.sh && sh test/preview.sh
 ```
 
-(`ENC=1 sh test/preview.sh` for the encrypted key file: a wrong password, the locked screen, then the right one; the preview has no keyboard) builds the program with `-DUI_PREVIEW`, runs it in [PPSSPP](https://www.ppsspp.org/) (macOS, 1.19.2) for 20 seconds and prints where the saved screens are. The preview build plays a fixed sequence of Up/Down presses and saves the screen once a second, so the pictures also show that the selection moves. It uses a temporary copy of the tree and a PPSSPP home directory of its own, and a key file made of the public RFC 6238 seed.
+(`ENC=1 sh test/preview.sh` for the encrypted key file: a wrong password, the locked screen, then the right one; with `SECONDS_TO_RUN=50`, also Triangle locking again and the password unlocking again; the preview has no keyboard) builds the program with `-DUI_PREVIEW`, runs it in [PPSSPP](https://www.ppsspp.org/) (macOS, 1.19.2) for 20 seconds and prints where the saved screens are. The preview build plays a fixed sequence of Up/Down presses and saves the screen once a second, so the pictures also show that the selection moves. It uses a temporary copy of the tree and a PPSSPP home directory of its own, and a key file made of the public RFC 6238 seed.
 
 The regular build does not start in PPSSPP 1.19.2: `flash0:/font` does not open there, and the bundled intraFont cannot read PPSSPP's own fonts. The preview build reads PPSSPP's fonts from the memory stick with the intraFont of the PSPDEV toolchain. Those are not the PSP's fonts, so the preview shows layout and behaviour, not the exact look of the text on a PSP.
 
