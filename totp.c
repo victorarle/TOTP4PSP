@@ -257,6 +257,18 @@ totp_selftest(void)
     return 1;
 }
 
+// What the band shows for a key: its name, with the issuer in front ("Issuer: name") unless
+// there is none or the name already starts with it, as in the usual "Issuer:account" label
+void
+totp_label(const struct OTPKey *key, char *out, size_t size)
+{
+    const char *iss = key->issuer;
+    if (iss == NULL || iss[0] == '\0' || strncasecmp(key->name, iss, strlen(iss)) == 0)
+        snprintf(out, size, "%s", key->name);
+    else
+        snprintf(out, size, "%s: %s", iss, key->name);
+}
+
 // "UTC-03:00  DST off": the PSP's time zone setting, in minutes from UTC, and its daylight saving
 // setting. The PSP takes both off its local time to get UTC, so if either is wrong, so is every code.
 void

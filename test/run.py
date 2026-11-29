@@ -20,14 +20,15 @@ B32 = base64.b32encode(RFC).decode().rstrip("=")
 VALID = URI.format(n="OK", s=B32).encode()  # t=59 -> "OK 287082"
 
 
-def run(content, t=59):
+def run(content, t=59, mode=None):
     """Run the host binary on a key file; returns ('ok', stdout) or ('crash'|'hang', detail)."""
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "OTPAUTH_KEYS")
         if content is not None:
             open(path, "wb").write(content)
         try:
-            p = subprocess.run([HOST, path, str(t)], capture_output=True, env=ENV, timeout=10)
+            args = [HOST, mode, path] if mode else [HOST, path, str(t)]
+            p = subprocess.run(args, capture_output=True, env=ENV, timeout=10)
         except subprocess.TimeoutExpired:
             return "hang", ""
     if p.returncode != 0:
@@ -168,6 +169,30 @@ def checks(expect):
     return lines, failures
 
 
+def labels(expect):
+    """Issuer in front of the name (v0.3.1); v0.0.1 never shows the issuer."""
+    def key(name, issuer=None):
+        return f"otpauth://totp/{name}?secret={B32}" + (f"&issuer={issuer}" if issuer is not None else "")
+    cases = [  # name, key file line, right label
+        ("no issuer", key("me"), "me"),
+        ("empty issuer", key("me", ""), "me"),
+        ("issuer", key("me", "Git"), "Git: me"),
+        ("name starts with issuer", key("Git:me", "Git"), "Git:me"),
+        ("the same, other case", key("git%3Ame", "GIT"), "git:me"),
+        ("percent-encoded issuer", key("me", "My%20Co"), "My Co: me"),
+        ("too long: cut to fit", key("a.long.account", "Issuer"), "Issuer: a.long."),
+    ]
+    lines, failures = [], 0
+    for name, content, right in cases:
+        st, out = run(content.encode() + b"\n", mode="--labels")
+        actual = "ok" if st == "ok" and out == right + "\n" else "fail"
+        want = "ok" if expect == "fixed" else "fail"
+        match = actual == want
+        failures += not match
+        lines.append(f"{'ok ' if match else 'XX '} {name:<26} actual={actual:<5} expected={want:<5} {'' if actual == 'ok' else repr(out)[:60]}")
+    return lines, failures
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--expect", choices=("v0.0.1", "fixed"), default="fixed")
@@ -178,7 +203,7 @@ if __name__ == "__main__":
     else:
         subprocess.run(["make", "-C", HERE], check=True, capture_output=True)
     total = 0
-    for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks)):
+    for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks), ("Issuer in the label", labels)):
         ls, fl = f(a.expect)
         print(f"\n{title}  [expect: {a.expect}]")
         print("\n".join(ls))

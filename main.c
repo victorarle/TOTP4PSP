@@ -5,6 +5,7 @@
 #include <pspctrl.h>
 #include <pspgu.h>
 #include <psputility.h>
+#include <psppower.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -318,6 +319,8 @@ main(int argc, char **argv)
     // The keys by number, and their codes ("123 456"), computed again when the time step changes
     struct OTPKey **keys = calloc(num_otp_keys + 1, sizeof(*keys));
     char (*codes)[8] = calloc(num_otp_keys + 1, sizeof(*codes));
+    int battery = -1, batteryLow = 0;  // charge in percent, read once a second; -1: none or unknown
+    time_t batteryAt = -1;
     char nextCode[8] = "";             // the selected key's next code, in the last seconds of the current one
     if (keys == NULL || codes == NULL) sceKernelExitGame();
     struct OTPKey *key;
@@ -393,10 +396,30 @@ main(int argc, char **argv)
             intraFontSetStyle(ltn[8], SMALL_SCALE, AMBER, SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
             intraFontPrint(ltn[8], 480 - MARGIN, 19, "SELF-TEST FAILED");
         }
-        else if (head != NULL)
+        else
         {
-            intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
-            intraFontPrintf(ltn[8], 480 - MARGIN, 19, "%d / %d", selected + 1, num_otp_keys);
+            // Battery charge at the right end, amber when low; the position in the list left of it
+            float right = 480 - MARGIN;
+            if (now != batteryAt)
+            {
+                battery = scePowerIsBatteryExist() > 0 ? scePowerGetBatteryLifePercent() : -1;
+                batteryLow = scePowerIsLowBattery() > 0;
+                batteryAt = now;
+            }
+            if (battery >= 0)
+            {
+                char charge[16];
+                snprintf(charge, sizeof(charge), "%d%%", battery);
+                intraFontSetStyle(ltn[8], SMALL_SCALE, batteryLow ? AMBER : WHITE_A(217), SHADOW, 0.f,
+                                  INTRAFONT_ALIGN_RIGHT);
+                intraFontPrint(ltn[8], right, 19, charge);
+                right -= intraFontMeasureText(ltn[8], charge) + 14;
+            }
+            if (head != NULL)
+            {
+                intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, INTRAFONT_ALIGN_RIGHT);
+                intraFontPrintf(ltn[8], right, 19, "%d / %d", selected + 1, num_otp_keys);
+            }
         }
 
         // "123456" is shown as "123 456"; a key that is not supported comes as "------" and shows "--- ---"
@@ -471,7 +494,12 @@ main(int argc, char **argv)
             intraFontSetStyle(ltn[0], NB_SCALE + (NAME_SCALE - NB_SCALE) * band, WHITE_A((int)alpha), SHADOW, 0.f,
                               INTRAFONT_SCROLL_LEFT);
             if (i == selected)
-                nameX = intraFontPrintColumn(ltn[0], nameX, y + 21 + 2 * band, width, keys[i]->name);
+            {
+                // With the issuer in front. A key file line is under 2048 bytes, so this is never cut
+                char label[2100];
+                totp_label(keys[i], label, sizeof(label));
+                nameX = intraFontPrintColumn(ltn[0], nameX, y + 21 + 2 * band, width, label);
+            }
             else
                 intraFontPrintColumn(ltn[0], MARGIN, y + 21 + 2 * band, width, keys[i]->name);
         }

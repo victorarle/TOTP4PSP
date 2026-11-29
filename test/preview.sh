@@ -35,11 +35,14 @@ make -C "$work/build" CC="psp-gcc -DUI_PREVIEW" OBJS="main.o totp.o \
 cp "$work/build/EBOOT.PBP" "$card/PSP/GAME/TOTP4PSP/"
 cp "$PPSSPP"/Contents/Resources/assets/flash0/font/ltn[048].pgf "$card/font/"
 
-# Key file: the public RFC 6238 seed of the sample OTPAUTH_KEYS under made-up names,
+# Key file: the public RFC 6238 seed of the sample OTPAUTH_KEYS under made-up names (one with an issuer),
 # plus one unsupported key and two unusable lines
-sample=$(head -n 1 "$src/OTPAUTH_KEYS")
+# without its issuer, which the band would show in front of every name; one key gets its own
+sample=$(head -n 1 "$src/OTPAUTH_KEYS" | sed "s|&issuer=[^&]*||")
 {
-    for name in "Correio Lumen" "Nuvem Boreal" "Forja Git" "Banco Aurora"; do
+    echo "$sample" | sed "s|totp/[^?]*|totp/Correio Lumen|"
+    echo "$sample&issuer=Est%C3%BAdio%20Sul" | sed "s|totp/[^?]*|totp/Nuvem Boreal|"
+    for name in "Forja Git" "Banco Aurora"; do
         echo "$sample" | sed "s|totp/[^?]*|totp/$name|"
     done
     echo "$sample" | sed "s|totp/[^?]*|totp/Cofre Antigo (SHA256)|; s|SHA1|SHA256|"

@@ -1,5 +1,6 @@
 // Host test driver: host <OTPAUTH_KEYS file> <unix time>  |  host --clock <unix time>
 //                   host --selftest  |  host --zone <minutes> <0|1>
+//                   host --labels <OTPAUTH_KEYS file>   (one label per account, as the band shows it)
 // Prints "<name> <code>" for each account, through the same totp_code() as main.c.
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,14 @@ int main(int argc, char **argv)
         char zone[24];
         totp_zone(atoi(argv[2]), atoi(argv[3]), zone, sizeof(zone));
         puts(zone);
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "--labels") == 0) {
+        for (struct OTPKey *k = readOTPFile(argv[2]); k != NULL; k = k->next) {
+            char label[16];   // small on purpose: the last case is cut to fit
+            totp_label(k, label, sizeof(label));
+            puts(label);
+        }
         return 0;
     }
     if (argc != 3) { fprintf(stderr, "usage: %s file time\n", argv[0]); return 2; }
