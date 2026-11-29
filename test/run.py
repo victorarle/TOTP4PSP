@@ -477,6 +477,12 @@ def algorithms(expect):
         st, out = run(text.encode(), t)
         results.append((name, st == "ok" and out == f"P {code}\n", f"{st} {out!r}, right is {code}"))
 
+    # The same parameters out of an encrypted key file, which goes through the same line reader
+    text = line("Enc", seeds["SHA256"], "algorithm=SHA256", "digits=8", "period=60").encode()
+    out = run_enc(enc.encrypt_bytes(text, PASSWORD.encode(), 2), t=1234567890)
+    right = "Enc " + ref(seeds["SHA256"], 1234567890, "sha256", 8, 60) + "\n"
+    results.append(("encrypted key file: SHA256, 8 digits, 60 s", out == right, f"{out!r}, right is {right!r}"))
+
     # Not supported: dashes, never a code that looks right
     for param in ("digits=9", "digits=5", "digits=0", "digits=262", "digits=-8", "digits=", "period=0", "period=256", "period=300", "period=-30", "period=",
                   "algorithm=MD5", "algorithm=SHA384", "algorithm=SHA-256", "algorithm=SHA2565", "algorithm=SHA", "algorithm=", "algorithm=HMAC-SHA1"):
