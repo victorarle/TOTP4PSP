@@ -57,9 +57,9 @@ otpauth://totp/<name2>?algorithm=SHA1&digits=6&issuer=<issuer2>&period=30&secret
 
 *(v0.2.0)* The selected key sits in a band with its code in large digits and a ring counting down the seconds left (amber for the last 5). Up/Down or the analog stick move the selection; hold to go faster. *(v0.3.0)* While the ring is amber, the next code shows in small amber digits left of it, so it can be typed as soon as the current one expires. *(v0.3.1)* The selected key shows as `Issuer: name` when it has an `issuer=` that its name does not already start with, and the header shows the battery charge in percent, amber when low.
 
-<p align="center"><img src="docs/screen.png" width="100%" alt="Two TOTP4PSP v0.2.1 screens: the first key selected at the top of the list, and the seventh key selected with 5 seconds left, its ring turned amber" /></p>
+<p align="center"><img src="docs/screen.png" width="100%" alt="Four TOTP4PSP v0.4.0 screens. Top: the first key selected, with its code in large digits and the countdown ring; the last key with 1 second left, its ring turned amber and the next code beside it. Bottom: the locked screen after a wrong password for the encrypted key file, and the Unlocking screen" /></p>
 
-*v0.2.1 in PPSSPP (`test/preview.sh`), made-up accounts. On a PSP the text uses the PSP's own fonts.*
+*v0.4.0 in PPSSPP (`ENC=1 sh test/preview.sh`), made-up accounts. Top: the list. Bottom: the encrypted key file, locked after a wrong password, and unlocking; the PSP's on-screen keyboard that asks for the password is not in the preview. On a PSP the text uses the PSP's own fonts.*
 
 *(v0.1.0)* The screen showed 11 codes at once; the last row was a footer such as `UTC 2026-11-26 04:08:54  6 s  v0.1.0` (the UTC time in use, the seconds left for the current code, the version). In either version, compare the UTC time with a clock you trust (`date -u` on a computer). If it is off by whole hours, the time zone or Daylight Saving setting of the PSP is wrong, and every code will be wrong with it. *(v0.3.0)* The header shows both settings, for example `UTC-03:00  DST off`, so a wrong one shows without another clock. *(v0.2.1)* A date before 2025, as after the PSP's clock was reset, shows in amber with "clock not set?".
 
