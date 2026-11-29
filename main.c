@@ -408,6 +408,24 @@ previewInput(int frame, SceCtrlData *pad)
 #define FONT_DIR "flash0:/font"
 #endif
 
+// The time step the ring and the codes go by for a key: its own, or the usual one for a key
+// that is not supported (its period may be 0) and shows no code anyway
+static int
+periodOf(const struct OTPKey *key)
+{
+    return totp_supported(key) ? key->period : TOTP_PERIOD;
+}
+
+// A code as it is shown, in two groups: "123 456", "1234 567", "1234 5678"; a key that is not
+// supported comes as "------" and shows "--- ---"
+#define SHOWN_SIZE (TOTP_CODE_SIZE + 1)
+static void
+groupCode(const char *raw, char out[SHOWN_SIZE])
+{
+    int first = (strlen(raw) + 1) / 2;
+    snprintf(out, SHOWN_SIZE, "%.*s %s", first, raw, raw + first);
+}
+
 // Height of row `i` while the band is at row `sel`. During the slide `sel` falls between two
 // rows, and the band's extra height is shared between them.
 static float
@@ -455,8 +473,6 @@ main(int argc, char **argv)
     // Account names are UTF-8 once their %XX escapes are decoded ("Caf%C3%A9")
     intraFontSetEncoding(ltn[0], INTRAFONT_STRING_UTF8);
 
-    uint32_t counter = 0;
-
     printf("Reading OTPauth keys...");
     // An encrypted key file, if there is one, is the only one read: the plain one is ignored then
     size_t encLen = 0;
@@ -494,19 +510,19 @@ main(int argc, char **argv)
     int heldDir = 0;                   // -1 Up, 1 Down, 0 neither
     int heldFrames = 0;                // frames heldDir has lasted
     float nameX = MARGIN;              // intraFont keeps the scroll state of a long name in here
-    // The keys by number, and their codes ("123 456"), computed again when the time step changes.
+    // The keys by number, and their codes ("123 456"), each computed again when its time step changes.
     // Filled in the loop: with an encrypted key file the keys only come once it is unlocked.
     struct OTPKey **keys = NULL;
-    char (*codes)[8] = NULL;
+    char (*codes)[SHOWN_SIZE] = NULL;
     time_t ringNow = 0;                // the second the ring last saw
     SceInt64 secondStart = -1;         // system time, in microseconds, when it began
-    float shownLeft = -1;              // seconds left as the ring draws them: slides towards the real value
+    float shownLeft = -1;              // part of the period left as the ring draws it: slides towards the real value
     float shownAmber = 0;              // 0 white, 1 amber
     int battery = -1, batteryLow = 0;  // charge in percent, read once a second; -1: none or unknown
     time_t batteryAt = -1;
-    char nextCode[8] = "";             // the selected key's next code, in the last seconds of the current one
+    char nextCode[SHOWN_SIZE] = "";    // the selected key's next code, in the last seconds of the current one
     struct OTPKey *key;
-    uint32_t codesCounter = 0;
+    time_t codesAt = 0;                // the second the codes were last looked at
     int codesValid = 0;
     for (i = 0; i < 16; i++) digitClut[i] = WHITE_A(i * 17);
     sceKernelDcacheWritebackAll();     // the GE reads the textures and the palette from memory
@@ -533,8 +549,9 @@ main(int argc, char **argv)
 
         time_t now = 0;
         sceKernelLibcTime(&now);
-        counter = now / TOTP_PERIOD;
-        int secondsLeft = TOTP_PERIOD - now % TOTP_PERIOD;
+        // The ring and the seconds are those of the selected key: its period is its own
+        int period = head != NULL ? periodOf(keys[selected]) : TOTP_PERIOD;
+        int secondsLeft = period - now % period;
 
         // The ring moves every frame, not once a second. The fraction of the second is timed
         // with the system's microsecond counter from the frame in which `now` last changed
@@ -548,12 +565,13 @@ main(int argc, char **argv)
         float fraction = secondStart < 0 ? 0 : (tick - secondStart) / 1000000.f;
         if (fraction > 1) fraction = 1;
         float left = secondsLeft - fraction;
-        // What is drawn slides towards that, like the list: when a new code starts, the ring
-        // fills up again instead of jumping, and it turns amber, and back, gradually
+        // What is drawn slides towards that, like the list: when a new code starts, or the
+        // selection moves to a key with another period, the ring goes there instead of jumping,
+        // and it turns amber, and back, gradually
         float amber = (LAST_SECONDS - left) / AMBER_FADE;
         amber = amber < 0 ? 0 : amber > 1 ? 1 : amber;
-        if (shownLeft < 0) shownLeft = left, shownAmber = amber;
-        shownLeft += (left - shownLeft) * ANIM_RATE;
+        if (shownLeft < 0) shownLeft = left / period, shownAmber = amber;
+        shownLeft += (left / period - shownLeft) * ANIM_RATE;
         shownAmber += (amber - shownAmber) * ANIM_RATE;
         unsigned int ringColor = mixColor(WHITE_A(255), AMBER, shownAmber);
 
@@ -635,7 +653,7 @@ main(int argc, char **argv)
         float ringY = bandY + BAND_H / 2;
 
         drawBackdrop(bandY);
-        if (head != NULL) drawRing(ringY, shownLeft / TOTP_PERIOD, ringColor);
+        if (head != NULL) drawRing(ringY, shownLeft, ringColor);
 
         // Header: title and position in the list
         intraFontSetStyle(ltn[8], SMALL_SCALE, WHITE_A(217), SHADOW, 0.f, 0);
@@ -673,16 +691,18 @@ main(int argc, char **argv)
             }
         }
 
-        // "123456" is shown as "123 456"; a key that is not supported comes as "------" and shows "--- ---"
-        if (!codesValid || counter != codesCounter)
+        // Once a second, the code of every key whose own time step has changed since the last look
+        if (!codesValid || now != codesAt)
         {
             for (i = 0; i < num_otp_keys; i++)
             {
-                char raw[7] = "------";
-                if (selftestOK) totp_code(keys[i], counter, raw);
-                snprintf(codes[i], sizeof(codes[i]), "%.3s %s", raw, raw + 3);
+                int p = periodOf(keys[i]);
+                if (codesValid && now / p == codesAt / p) continue;
+                char raw[TOTP_CODE_SIZE] = "------";
+                if (selftestOK) totp_at(keys[i], now, raw);
+                groupCode(raw, codes[i]);
             }
-            codesCounter = counter;
+            codesAt = now;
             codesValid = 1;
         }
 
@@ -690,9 +710,11 @@ main(int argc, char **argv)
         nextCode[0] = '\0';
         if (selftestOK && head != NULL && secondsLeft <= LAST_SECONDS && totp_supported(keys[selected]))
         {
-            char raw[7];
-            totp_code(keys[selected], counter + 1, raw);
-            snprintf(nextCode, sizeof(nextCode), "%.3s %s", raw, raw + 3);
+            char raw[TOTP_CODE_SIZE];
+            totp_at(keys[selected], now + period, raw);
+            // With 8 digits there is no room left of the ring for two groups: one, then
+            if (strlen(raw) < TOTP_MAX_DIGITS) groupCode(raw, nextCode);
+            else strcpy(nextCode, raw);
         }
 
         // Each row blends between the band style (name, large code) and the row style (smaller
@@ -735,7 +757,9 @@ main(int argc, char **argv)
                                (AMBER & 0x00FFFFFF) | a << 24);
                     intraFontSetStyle(ltn[8], SMALL_SCALE, (AMBER & 0x00FFFFFF) | a << 24, SHADOW, 0.f,
                                       INTRAFONT_ALIGN_RIGHT);
-                    intraFontPrint(ltn[8], left - 6, baseline, "next");
+                    // The word only where it clears the large code: not with 8 digits
+                    if (left - 6 - intraFontMeasureText(ltn[8], "next") >= MARGIN - 2 + digitsWidth(&largeDigits, code) + 6)
+                        intraFontPrint(ltn[8], left - 6, baseline, "next");
                 }
                 sceGuScissor(0, 0, 480, 272);
             }

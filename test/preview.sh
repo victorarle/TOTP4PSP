@@ -28,29 +28,34 @@ mkdir -p "$work/build" "$card/PSP/GAME/TOTP4PSP" "$card/PSP/COMMON" "$card/PSP/S
 (cd "$src" && git ls-files -z | tar -cf - --null -T -) | tar -xf - -C "$work/build"
 cp -R "$src/hmac-sha1/src" "$work/build/hmac-sha1/"
 rm -f "$work/build/EBOOT.PBP" "$work/build"/*.elf   # the tracked release build: make must not take it as up to date
-make -C "$work/build" CC="psp-gcc -DUI_PREVIEW" OBJS="main.o totp.o \
+make -C "$work/build" CC="psp-gcc -DUI_PREVIEW" OBJS="main.o totp.o sha2.o \
     ./hmac-sha1/src/hmac/hmac_sha1.o ./hmac-sha1/src/sha/sha1.o ./base32/base32.o ./common/callback.o \
     ./intrafont031g/libraries/graphics.o ./intrafont031g/libraries/framebuffer.o \
     $(psp-config --psp-prefix)/lib/libintrafont.a" >"$work/build.log" 2>&1 || { tail -20 "$work/build.log"; exit 1; }
 cp "$work/build/EBOOT.PBP" "$card/PSP/GAME/TOTP4PSP/"
 cp "$PPSSPP"/Contents/Resources/assets/flash0/font/ltn[048].pgf "$card/font/"
 
-# Key file: the public RFC 6238 seed of the sample OTPAUTH_KEYS under made-up names (one with an issuer),
-# plus one unsupported key and two unusable lines
-# without its issuer, which the band would show in front of every name; one key gets its own
+# Key file: the public RFC 6238 seed of the sample OTPAUTH_KEYS under made-up names, without its
+# issuer, which the band would show in front of every name (one key gets its own). Among them
+# keys with SHA256 and SHA512, 7 and 8 digits and other periods, one unsupported key (shown as
+# dashes) and two unusable lines.
 sample=$(head -n 1 "$src/OTPAUTH_KEYS" | sed "s|&issuer=[^&]*||")
+key() {   # name, then sed commands for the parameters
+    echo "$sample" | sed "s|totp/[^?]*|totp/$1|; ${2:-}"
+}
 {
-    echo "$sample" | sed "s|totp/[^?]*|totp/Correio Lumen|"
-    echo "$sample&issuer=Est%C3%BAdio%20Sul" | sed "s|totp/[^?]*|totp/Nuvem Boreal|"
-    for name in "Forja Git" "Banco Aurora"; do
-        echo "$sample" | sed "s|totp/[^?]*|totp/$name|"
-    done
-    echo "$sample" | sed "s|totp/[^?]*|totp/Cofre Antigo (SHA256)|; s|SHA1|SHA256|"
+    key "Correio Lumen"
+    key "Nuvem Boreal" "s|SHA1|SHA512|; s|digits=6|digits=8|; s|\$|\&issuer=Est%C3%BAdio%20Sul|"
+    key "Forja Git" "s|period=30|period=60|"
+    key "Banco Aurora" "s|digits=6|digits=7|"
+    key "Cofre Antigo (MD5)" "s|SHA1|MD5|"
     echo "this line is not a key"
+    key "Loja Pixel" "s|SHA1|SHA256|"
     # percent-encoded, as exported URIs are: "Arena Orbe:a.rather...", "Forum Maré"
-    for name in "Loja Pixel" "Arena%20Orbe%3Aa.rather.long.account.name%40example.invalid" "Forum%20Mar%C3%A9" "Wiki Estudio"; do
-        echo "$sample" | sed "s|totp/[^?]*|totp/$name|"
-    done
+    key "Arena%20Orbe%3Aa.rather.long.account.name%40example.invalid" "s|SHA1|SHA256|; s|digits=6|digits=8|; s|period=30|period=60|"
+    key "Forum%20Mar%C3%A9"
+    # 10 s: its next code, shown in the last 5 s, is on screen half the time
+    key "Wiki Estudio" "s|digits=6|digits=8|; s|period=30|period=10|"
     echo "otpauth://hotp/not-totp"
 } >"$card/PSP/COMMON/OTPAUTH_KEYS"
 
