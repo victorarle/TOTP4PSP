@@ -1,6 +1,6 @@
 # Arquivo de contas cifrado com senha (desenho, 29/11/2026)
 
-Desenho aprovado pelo Victor em 29/11/2026 e implementado no mesmo ramo, hoje sobre `main` = `154c304` (v0.3.2). Conferido no Mac e no PPSSPP. No PSP (PSP-3000, 29/11/2026), o Victor testou a build sobre a v0.3.1 e depois a sobre a v0.3.2: o teclado abre, a senha destrava e a lista aparece. A derivação de 10.000 iterações levou 1,58 s. Onde a implementação mudou um detalhe do desenho, o texto abaixo já está atualizado.
+Desenho aprovado pelo Victor em 29/11/2026 e implementado no mesmo ramo, hoje sobre `main` = `154c304` (v0.3.2). Conferido no Mac e no PPSSPP. No PSP (PSP-3000, 29/11/2026), o Victor testou a build sobre a v0.3.1 e depois a sobre a v0.3.2: o teclado abre, a senha destrava e a lista aparece. A derivação de 10.000 iterações levou 1,58 s. Lançado como v0.4.0 em 29/11/2026. Onde a implementação mudou um detalhe do desenho, o texto abaixo já está atualizado.
 
 Resumo: um arquivo novo, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, gerado no Mac a partir do `OTPAUTH_KEYS` de hoje, cifrado com uma senha que é digitada no teclado na tela do PSP toda vez que o app abre. Se o `.ENC` existe, o app lê só ele; se não existe, lê o texto puro como hoje. O formato do `OTPAUTH_KEYS` não muda e o app continua sem gravar nada no cartão.
 
