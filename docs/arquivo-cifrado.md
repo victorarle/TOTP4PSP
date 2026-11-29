@@ -1,6 +1,6 @@
 # Arquivo de contas cifrado com senha (desenho, 29/11/2026)
 
-Desenho aprovado pelo Victor em 29/11/2026 e implementado no mesmo ramo, hoje sobre `main` = `154c304` (v0.3.2). Conferido no Mac e no PPSSPP. No PSP, o Victor testou em 29/11 a build feita sobre a v0.3.1 e ela funcionou; a build sobre a v0.3.2 ainda não foi ao aparelho. Onde a implementação mudou um detalhe do desenho, o texto abaixo já está atualizado.
+Desenho aprovado pelo Victor em 29/11/2026 e implementado no mesmo ramo, hoje sobre `main` = `154c304` (v0.3.2). Conferido no Mac e no PPSSPP. No PSP (PSP-3000, 29/11/2026), o Victor testou a build sobre a v0.3.1 e depois a sobre a v0.3.2: o teclado abre, a senha destrava e a lista aparece. A derivação de 10.000 iterações levou 1,58 s. Onde a implementação mudou um detalhe do desenho, o texto abaixo já está atualizado.
 
 Resumo: um arquivo novo, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, gerado no Mac a partir do `OTPAUTH_KEYS` de hoje, cifrado com uma senha que é digitada no teclado na tela do PSP toda vez que o app abre. Se o `.ENC` existe, o app lê só ele; se não existe, lê o texto puro como hoje. O formato do `OTPAUTH_KEYS` não muda e o app continua sem gravar nada no cartão.
 
@@ -163,6 +163,8 @@ O número fica no cabeçalho do arquivo, não no programa: mudar o valor é cifr
 **O que não se sabe:** quantas iterações por segundo o PSP faz. O binário é `-O0` e o SHA-1 em `-O0` é lento. Minha estimativa, sem medição, é algo entre 5 mil e 30 mil por segundo.
 
 **Valor de partida: 10.000**, só para o primeiro teste.
+
+**Medido em 29/11/2026: 10.000 iterações em 1,58 s**, cerca de 6.300 por segundo, dentro da estimativa. Para 2 s a conta dá 12.658; **valor final: 12.000** (1,9 s), que passou a ser o padrão da ferramenta. O teto de 200.000 fica como está: são 32 s no pior caso, com um arquivo adulterado. Com 12.000 em vez de 10.000, os tempos da tabela da seção 4 crescem 20% (12 minúsculas: 180 anos; 14: 120 mil anos). A diferença para os 10.000 é de um quarto de bit: o `.ENC` do primeiro teste pode ficar até a próxima vez que o arquivo for cifrado.
 
 **Plano de medição (o Victor roda no aparelho):**
 1. A tela de erro de senha mostra o custo da última tentativa: `10000 iterations, 2.31 s` (tempo medido com `sceKernelLibcGettimeofday` em volta da derivação). Fica no app de vez; não é compilação especial.

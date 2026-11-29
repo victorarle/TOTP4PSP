@@ -67,7 +67,7 @@ The program only reads `OTPAUTH_KEYS`, so different versions can be installed si
 
 ## Encrypted key file (not released yet)
 
-`OTPAUTH_KEYS` holds every secret in plain text: whoever gets the memory stick has them all. The program can read an encrypted copy instead, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, made on a computer with `tools/otpauth_enc.py` (Python 3, standard library only). Checked on the host and in PPSSPP so far, not yet on a PSP.
+`OTPAUTH_KEYS` holds every secret in plain text: whoever gets the memory stick has them all. The program can read an encrypted copy instead, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, made on a computer with `tools/otpauth_enc.py` (Python 3, standard library only). Checked on the host, in PPSSPP and, on 2026-11-29, on a PSP-3000.
 
 1. Pick the password in a password manager: at least 14 random lowercase letters, or 5 random words. ASCII only, 12 to 64 characters. What protects a copied file is the length of a random password, not the encryption alone: 8 random letters fall in hours.
 2. With the memory stick mounted, encrypt the key file next to itself (the tool asks for the password twice and prints no secret):
@@ -75,7 +75,7 @@ The program only reads `OTPAUTH_KEYS`, so different versions can be installed si
    python3 tools/otpauth_enc.py encrypt /Volumes/<stick>/PSP/COMMON/OTPAUTH_KEYS /Volumes/<stick>/PSP/COMMON/OTPAUTH_KEYS.ENC
    ```
 3. Start the program. If `OTPAUTH_KEYS.ENC` exists, it is the only file read: the PSP's on-screen keyboard asks for the password, "Unlocking..." shows for a moment, and the list comes up with `ENC` in the footer. The password is asked for every time and stored nowhere.
-4. A wrong password, or a file that was changed or damaged (the two cannot be told apart), shows "Locked" and what the attempt cost, for example `10000 iterations, 2.31 s`. Use that time to choose the iteration count: more iterations make each guess at the password slower for an attacker and the wait longer for you. Encrypt again with `--iterations N --force` until the wait is what you accept (about 2 s is a fair choice). The program refuses counts above 200000.
+4. A wrong password, or a file that was changed or damaged (the two cannot be told apart), shows "Locked" and what the attempt cost, for example `10000 iterations, 2.31 s`. Use that time to choose the iteration count: more iterations make each guess at the password slower for an attacker and the wait longer for you. Encrypt again with `--iterations N --force` until the wait is what you accept (about 2 s is a fair choice). The default, 12000, takes 1.9 s on a PSP-3000. The program refuses counts above 200000.
 5. Only when the encrypted file works, remove the plain `OTPAUTH_KEYS` from the stick. Deleting a file on a FAT stick leaves its bytes in place: overwrite the whole stick and format it again, or at least fill its free space once, and mind old backups of it.
 
 `verify` checks a password against a file and prints its SHA-256, to compare with the copy on the stick; `decrypt` writes the plain key file back, readable by its owner only, for adding an account. The tool refuses to read or write inside this repository.

@@ -21,7 +21,7 @@ MAGIC = b"TOTPENC\x01"
 HEADER, TAG, SALT = 28, 20, 16
 MAX_TEXT = 65536
 MAX_ITERATIONS = 200000  # the same as ENC_MAX_ITERATIONS in totp.h: the PSP refuses more
-ITERATIONS = 10000       # about how many the PSP does in the time you are willing to wait
+ITERATIONS = 12000       # about 1.9 s on a PSP-3000 (10000 took 1.58 s there); the wait at every start
 MIN_PASSWORD, MAX_PASSWORD = 12, 64  # the PSP keyboard is opened for 64 characters
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
