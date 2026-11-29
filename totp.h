@@ -5,8 +5,11 @@
 #include <stdint.h>
 #include <time.h>
 
-// The only time step implemented, in seconds
+// Time step when the URI gives none, in seconds
 #define TOTP_PERIOD 30
+// Longest code, and the buffer that holds one
+#define TOTP_MAX_DIGITS 8
+#define TOTP_CODE_SIZE (TOTP_MAX_DIGITS + 1)
 
 // Simple linked list of TOTP key field info, appended as they are parsed from the file
 struct OTPKey
@@ -53,14 +56,17 @@ uint32_t enc_iterations(const uint8_t *file);
 // ENC_OK: the password is right and the text is now at file + ENC_HEADER, len - ENC_HEADER - ENC_TAG
 // bytes of it. ENC_BAD_MAC: wrong password or changed file, nothing decrypted.
 int enc_open(uint8_t *file, size_t len, const char *password, size_t passwordLen);
-uint32_t mod_hotp(uint32_t bin_code);
-int calcToken(struct OTPKey *key, uint32_t counter);
+uint32_t mod_hotp(uint32_t bin_code, int digits);
+int calcToken(const struct OTPKey *key, uint64_t counter);
+// 1 for SHA1, SHA256 or SHA512 with 6 to 8 digits and a period of 1 to 255 s
 int totp_supported(const struct OTPKey *key);
-// 6-digit code for the time step `counter`, or "------" if the key is not SHA1/6/30
-void totp_code(struct OTPKey *key, uint32_t counter, char out[7]);
+// The key's code at the time `now`, as many digits as the key asks for, in its own time step
+// (now / period); "------" if the key is not supported. Takes the time and not the counter,
+// unlike the totp_code() it replaces: the period is the key's.
+void totp_at(const struct OTPKey *key, time_t now, char out[TOTP_CODE_SIZE]);
 // Name to show for the selected key: "Issuer: name", or the name alone if it already says the issuer
 void totp_label(const struct OTPKey *key, char *out, size_t size);
-// 1 if this build computes the RFC 6238 SHA1 test vectors right, 0 if not
+// 1 if this build computes the RFC 6238 test vectors right (SHA1, SHA256, SHA512), 0 if not
 int totp_selftest(void);
 // "UTC-03:00  DST off" for the header (size >= 24)
 void totp_zone(int minutes, int dst, char *out, size_t size);

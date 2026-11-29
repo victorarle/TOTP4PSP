@@ -116,10 +116,10 @@ def parameters(expect):
         ("lowercase sha1", line(["algorithm=sha1", "digits=6", "period=30"]), "P 287082\n", "ok"),
         ("digits missing", line(["algorithm=SHA1", "period=30"]), "P 287082\n", "fail"),
         ("period missing", line(["algorithm=SHA1", "digits=6"]), "P 287082\n", "ok"),
-        ("SHA256", line(["algorithm=SHA256", "digits=6", "period=30"]), "P ------\n", "fail"),
-        ("8 digits", line(["algorithm=SHA1", "digits=8", "period=30"]), "P ------\n", "fail"),
+        ("MD5", line(["algorithm=MD5", "digits=6", "period=30"]), "P ------\n", "fail"),
+        ("9 digits", line(["algorithm=SHA1", "digits=9", "period=30"]), "P ------\n", "fail"),
         ("digits=262", line(["algorithm=SHA1", "digits=262", "period=30"]), "P ------\n", "fail"),
-        ("period=60", line(["algorithm=SHA1", "digits=6", "period=60"]), "P ------\n", "fail"),
+        ("period=0", line(["algorithm=SHA1", "digits=6", "period=0"]), "P ------\n", "fail"),
         # "nx" has the same 8-bit hash as "secret" (defect 9): it must be ignored
         ("name hashing like secret", line(["algorithm=SHA1", "digits=6", "period=30"], ["nx=!!!!!!!!"]), "P 287082\n", "fail"),
         # Names are percent-encoded in exported URIs ("Issuer:me@example.com" below); UTF-8 bytes pass through
@@ -238,13 +238,13 @@ def encrypted(expect):
                     wrong.append(f"{n} iterations")
             results.append((name, not wrong, ", ".join(wrong)))
 
-        # A key file with good, unsupported and unusable lines, read the same from text and from its encrypted form
+        # A key file with SHA1, SHA256 and unusable lines, read the same from text and from its encrypted form
         text = b"".join([URI.format(n="One", s=B32).encode() + b"\n", b"not a key\n\n", URI.format(n="Two%20%C3%A9", s=B32).encode() + b"\r\n",
                          URI.format(n="Old", s=B32).replace("SHA1", "SHA256").encode() + b"\n", URI.format(n="Last", s=B32).encode()])
         plain = run(text)[1]
         file = enc.encrypt_bytes(text, PASSWORD.encode(), 3, bytes(range(16)))
         out = run_enc(file)
-        results.append(("round trip", out == plain and out.startswith("One 287082\nTwo \u00e9 287082\nOld ------\n"), repr(out)))
+        results.append(("round trip", out == plain and out.startswith("One 287082\nTwo \u00e9 287082\nOld 247374\n"), repr(out)))
         results.append(("tool decrypts it back", enc.decrypt_bytes(file, PASSWORD.encode()) == text, ""))
         long = text * 40   # many key stream blocks
         results.append(("long file", run_enc(enc.encrypt_bytes(long, PASSWORD.encode(), 2)) == run(long)[1], ""))
@@ -358,6 +358,133 @@ def tool(expect):
     return lines, sum(not right for _, right, _ in results)
 
 
+def ref(key, t, alg="sha1", digits=6, period=30):
+    """RFC 6238 in Python for any algorithm, number of digits and time step."""
+    h = hmac.new(key, struct.pack(">Q", t // period), alg).digest()
+    o = h[-1] & 0x0F
+    return str((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10**digits).zfill(digits)
+
+
+def host(args):
+    """Output of the host binary for these arguments, or 'crash: ...'."""
+    p = subprocess.run([HOST] + list(args), capture_output=True, env=ENV)
+    if p.returncode != 0:
+        return "crash: " + next((l for l in p.stderr.decode(errors="replace").splitlines() if "Sanitizer" in l or "runtime error" in l), f"rc={p.returncode}")[:70]
+    return p.stdout.decode().strip()
+
+
+def summary(results, expect):
+    """Shared by the two groups below, which v0.0.1 has nothing of: result = (name, True if right, detail when wrong)."""
+    lines, failures = [], 0
+    for name, right, detail in results:
+        actual = "ok" if right else "fail"
+        want = "ok" if expect == "fixed" else "fail"
+        match = actual == want
+        failures += not match
+        lines.append(f"{'ok ' if match else 'XX '} {name:<44} actual={actual:<5} expected={want:<5} {'' if right else detail[:70]}")
+    return lines, failures
+
+
+def sha2(expect):
+    """sha2.c against its standards' examples and, at sizes around every block and padding edge, against hashlib."""
+    abc = {  # FIPS 180-4 example "abc"
+        256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        512: "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+    }
+    jefe = {  # RFC 4231 test case 2
+        256: "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+        512: "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737",
+    }
+    data = lambda n, k=7: bytes((i * k + 3) % 256 for i in range(n))
+    sizes = sorted({0, 1, 1000} | {e + d for e in (56, 64, 112, 120, 128, 192, 240, 248, 256) for d in (-1, 0, 1)})
+    keys = (0, 1, 20, 32, 63, 64, 65, 127, 128, 129, 131, 200)   # around a block of each hash; longer keys are hashed
+    results = []
+    with ThreadPoolExecutor(8) as pool:
+        for bits in (256, 512):
+            alg = f"sha{bits}"
+            out = host(["--sha", str(bits), b"a".hex(), b"bc".hex()])
+            results.append((f"SHA-{bits}: FIPS 180-4 \"abc\"", out == abc[bits], out))
+            # The message in two parts, cut at a third, at its start and at its end
+            cases = [(data(n)[:cut], data(n)[cut:]) for n in sizes for cut in {n // 3, 0, n}]
+            outs = list(pool.map(lambda c: host(["--sha", str(bits), c[0].hex(), c[1].hex()]), cases))
+            wrong = [f"{len(a)}+{len(b)}" for (a, b), o in zip(cases, outs) if o != hashlib.new(alg, a + b).hexdigest()]
+            results.append((f"SHA-{bits}: {len(cases)} messages against hashlib", not wrong, "sizes " + ", ".join(wrong[:6])))
+
+            out = host(["--hmac", str(bits), b"Jefe".hex(), b"what do ya want for nothing?".hex()])
+            results.append((f"HMAC-SHA-{bits}: RFC 4231 case 2", out == jefe[bits], out))
+            cases = [(data(k, 11), data(m)) for k in keys for m in (0, 8, 50, 152)]
+            outs = list(pool.map(lambda c: host(["--hmac", str(bits), c[0].hex(), c[1].hex()]), cases))
+            wrong = [f"key {len(k)}, message {len(m)}" for (k, m), o in zip(cases, outs) if o != hmac.new(k, m, alg).hexdigest()]
+            results.append((f"HMAC-SHA-{bits}: {len(cases)} keys and messages against hmac", not wrong, "; ".join(wrong[:3])))
+    return summary(results, expect)
+
+
+def algorithms(expect):
+    """SHA1, SHA256 and SHA512 with 6 to 8 digits and the key's own period; everything else stays as dashes."""
+    b32 = lambda k: base64.b32encode(k).decode().rstrip("=")
+    seeds = {"SHA1": RFC, "SHA256": (RFC * 2)[:32], "SHA512": (RFC * 4)[:64]}   # RFC 6238 appendix B
+    def line(name, key, *params):
+        return "otpauth://totp/" + name + "?" + "&".join(list(params) + ["secret=" + b32(key)]) + "\n"
+    results = []
+
+    # RFC 6238 appendix B, the whole table
+    table = {
+        59: ("94287082", "46119246", "90693936"), 1111111109: ("07081804", "68084774", "25091201"),
+        1111111111: ("14050471", "67062674", "99943326"), 1234567890: ("89005924", "91819424", "93441116"),
+        2000000000: ("69279037", "90698825", "38618901"), 20000000000: ("65353130", "77737706", "47863826"),
+    }
+    file = "".join(line(a, seeds[a], "algorithm=" + a, "digits=8", "period=30") for a in seeds).encode()
+    wrong = []
+    for t, codes in table.items():
+        st, out = run(file, t)
+        if st != "ok" or out != "".join(f"{a} {c}\n" for a, c in zip(seeds, codes)):
+            wrong.append(f"t={t}: {st} {out!r}")
+    results.append((f"RFC 6238 appendix B: {3 * len(table)} codes", not wrong, "; ".join(wrong)))
+
+    # Every combination, with the appendix B seeds, a key shorter than any hash and one longer than any block.
+    # 47 is a period nobody uses; 1 and 255 are the ends of what is accepted.
+    combos = [(a, d, p, k) for a in seeds for d in (6, 7, 8) for p in (30, 60, 47, 1, 255) for k in (seeds[a], RFC[:10], (RFC * 7)[:130])]
+    file = "".join(line(f"{a}-{d}-{p}-{len(k)}", k, f"algorithm={a}", f"digits={d}", f"period={p}") for a, d, p, k in combos).encode()
+    times = (0, 29, 30, 46, 47, 59, 60, 254, 255, 1111111109, 1234567890, 2000000000, 2**32 - 1, 2**32, 20000000000)
+    wrong = {}
+    for t in times:
+        st, out = run(file, t)
+        got = out.splitlines() if st == "ok" else [st] * len(combos)
+        for (a, d, p, k), l in zip(combos, got + [""] * (len(combos) - len(got))):
+            if l != f"{a}-{d}-{p}-{len(k)} {ref(k, t, a.lower(), d, p)}":
+                wrong.setdefault((a, d, p), f"t={t} {l!r}")
+    for a in seeds:
+        bad = {k: v for k, v in wrong.items() if k[0] == a}
+        results.append((f"{a}: 6, 7, 8 digits x periods 30, 60, 47, 1, 255", not bad, "; ".join(f"{d} digits, {p} s: {v}" for (_, d, p), v in list(bad.items())[:2])))
+    for d in (6, 7, 8):
+        results.append((f"{d} digits, every algorithm and period", not any(k[1] == d for k in wrong), ""))
+    for p in (30, 60, 47, 1, 255):
+        results.append((f"period {p}, every algorithm and length", not any(k[2] == p for k in wrong), ""))
+
+    # Each of these alone; the reference above was told the same thing in other words
+    zeros = next(t for t in range(0, 10**7, 30) if ref(RFC, t, "sha1", 7).startswith("00"))
+    singles = [
+        ("7 digits with leading zeros", line("P", RFC, "digits=7"), zeros, ref(RFC, zeros, "sha1", 7)),
+        ("no algorithm, 8 digits: SHA1", line("P", RFC, "digits=8"), 59, "94287082"),
+        ("lowercase sha256", line("P", seeds["SHA256"], "algorithm=sha256", "digits=8"), 59, "46119246"),
+        ("mixed case Sha512, no period: 30 s", line("P", seeds["SHA512"], "algorithm=Sha512", "digits=8"), 59, "90693936"),
+        ("SHA256, no digits: 6", line("P", seeds["SHA256"], "algorithm=SHA256"), 59, "119246"),
+        ("period 60: second 59 is still step 0", line("P", RFC, "period=60"), 59, ref(RFC, 0)),
+        ("period 60: second 60 is step 1", line("P", RFC, "period=60"), 60, ref(RFC, 30)),
+        ("SHA1, 6 digits, 30 s as before", line("P", RFC, "algorithm=SHA1", "digits=6", "period=30"), 59, "287082"),
+    ]
+    for name, text, t, code in singles:
+        st, out = run(text.encode(), t)
+        results.append((name, st == "ok" and out == f"P {code}\n", f"{st} {out!r}, right is {code}"))
+
+    # Not supported: dashes, never a code that looks right
+    for param in ("digits=9", "digits=5", "digits=0", "digits=262", "digits=-8", "digits=", "period=0", "period=256", "period=300", "period=-30", "period=",
+                  "algorithm=MD5", "algorithm=SHA384", "algorithm=SHA-256", "algorithm=SHA2565", "algorithm=SHA", "algorithm=", "algorithm=HMAC-SHA1"):
+        st, out = run(line("P", RFC, param).encode(), 59)
+        results.append((f"dashes: {param}", st == "ok" and out == "P ------\n", f"{st} {out!r}"))
+    return summary(results, expect)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--expect", choices=("v0.0.1", "fixed"), default="fixed")
@@ -369,7 +496,8 @@ if __name__ == "__main__":
         subprocess.run(["make", "-C", HERE], check=True, capture_output=True)
     total = 0
     for title, f in (("Key size matrix (RFC 6238, 4 times each)", matrix), ("Malformed lines", malformed), ("URI parameters", parameters), ("UTC footer", clock), ("Self-test and time zone", checks), ("Issuer in the label", labels),
-                     ("Encrypted key file", encrypted), ("Mac tool (tools/otpauth_enc.py)", tool)):
+                     ("Encrypted key file", encrypted), ("Mac tool (tools/otpauth_enc.py)", tool),
+                     ("SHA-256, SHA-512 and HMAC (sha2.c)", sha2), ("Algorithms, digits and periods", algorithms)):
         ls, fl = f(a.expect)
         print(f"\n{title}  [expect: {a.expect}]")
         print("\n".join(ls))

@@ -4,14 +4,37 @@
 //                   host --pbkdf2 <password, hex> <salt, hex> <iterations>   (20 bytes, in hex)
 //                   host --enc <OTPAUTH_KEYS.ENC file> <password> <unix time>
 //                   host --reread <OTPAUTH_KEYS file>   (keys and skipped lines, read twice with totp_free() between)
-// Prints "<name> <code>" for each account, through the same totp_code() as main.c.
+//                   host --sha 256|512 <a, hex> <b, hex>      (hash of a followed by b, in hex)
+//                   host --hmac 256|512 <key, hex> <message, hex>
+// Prints "<name> <code>" for each account, through the same totp_at() as main.c.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../totp.h"
+#include "../sha2.h"
+
+// Bytes from hex, in a block of exactly their size, so that the sanitizer catches any access past the end
+static uint8_t *unhex(const char *hex, size_t *len)
+{
+    *len = strlen(hex) / 2;
+    uint8_t *bytes = malloc(*len ? *len : 1);
+    for (size_t i = 0; i < *len; i++) sscanf(hex + 2 * i, "%2hhx", &bytes[i]);
+    return bytes;
+}
 
 int main(int argc, char **argv)
 {
+    if (argc == 5 && (strcmp(argv[1], "--sha") == 0 || strcmp(argv[1], "--hmac") == 0)) {
+        size_t alen, blen, size = atoi(argv[2]) / 8;
+        uint8_t *a = unhex(argv[3], &alen), *b = unhex(argv[4], &blen), *out = malloc(size);
+        if (argv[1][2] == 's')
+            (size == 32 ? sha256 : sha512)(a, alen, b, blen, out);
+        else
+            (size == 32 ? hmac_sha256 : hmac_sha512)(a, alen, b, blen, out);
+        for (size_t i = 0; i < size; i++) printf("%02x", out[i]);
+        puts("");
+        return 0;
+    }
     if (argc == 3 && strcmp(argv[1], "--clock") == 0) {
         char clock[48];
         totp_clock((time_t)strtoll(argv[2], NULL, 10), clock, sizeof(clock));
@@ -76,10 +99,10 @@ int main(int argc, char **argv)
     else if (argc == 3)
         keys = readOTPFile(argv[1]);
     else { fprintf(stderr, "usage: %s file time\n", argv[0]); return 2; }
-    uint32_t counter = strtoul(argv[2], NULL, 10) / 30;
+    time_t now = (time_t)strtoll(argv[2], NULL, 10);
     for (struct OTPKey *k = keys; k != NULL; k = k->next) {
-        char code[7];
-        totp_code(k, counter, code);
+        char code[TOTP_CODE_SIZE];
+        totp_at(k, now, code);
         printf("%s %s\n", k->name, code);
     }
     return 0;

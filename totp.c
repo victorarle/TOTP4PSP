@@ -11,6 +11,7 @@
 #include "totp.h"
 #include "hmac-sha1/src/hmac/hmac.h"
 #include "hmac-sha1/src/sha/sha.h"
+#include "sha2.h"
 #include "base32/base32.h"
 
 int num_otp_keys = 0;
@@ -377,15 +378,31 @@ enc_open(uint8_t *file, size_t len, const char *password, size_t passwordLen)
     return diff == 0 ? ENC_OK : ENC_BAD_MAC;
 }
 
-// Last 6 decimal digits; 6 is the only length supported (see totp_supported)
-uint32_t
-mod_hotp(uint32_t bin_code)
+// Bytes of HMAC output for the key's algorithm: SHA1 (also when the URI names none), SHA256
+// or SHA512, the three of RFC 6238. 0 for anything else.
+static size_t
+hashSize(const struct OTPKey *key)
 {
-    return bin_code % 1000000;
+    const char *a = key->algorithm;
+    if (a == NULL || strcasecmp(a, "SHA1") == 0) return 20;
+    if (strcasecmp(a, "SHA256") == 0) return 32;
+    if (strcasecmp(a, "SHA512") == 0) return 64;
+    return 0;
 }
 
+// Last `digits` decimal digits, 6 to 8 (see totp_supported)
+uint32_t
+mod_hotp(uint32_t bin_code, int digits)
+{
+    uint32_t m = 1000000;
+    while (digits-- > 6) m *= 10;
+    return bin_code % m;
+}
+
+// RFC 4226 5.3: HMAC of the counter with the key's algorithm, cut to 31 bits.
+// Only for a key that totp_supported() accepts.
 int
-calcToken(struct OTPKey *key, uint32_t counter)
+calcToken(const struct OTPKey *key, uint64_t counter)
 {
     uint8_t text[8];
     for (int i = 7; i >= 0; i--)
@@ -396,10 +413,19 @@ calcToken(struct OTPKey *key, uint32_t counter)
 
     // HMAC key is the decoded bytes, exactly secret_len of them (a 0x00 byte
     // inside the key is data, not a terminator).
-    uint8_t output[20];
-    size_t outLen = sizeof(output);
+    const uint8_t *secret = (const uint8_t *)key->secret;
+    uint8_t output[64];
+    size_t outLen = hashSize(key);
 
-    hmac_sha1((const uint8_t *)key->secret, key->secret_len, text, 8, output, &outLen);
+    if (outLen == 32)
+        hmac_sha256(secret, key->secret_len, text, 8, output);
+    else if (outLen == 64)
+        hmac_sha512(secret, key->secret_len, text, 8, output);
+    else
+    {
+        outLen = 20;
+        hmac_sha1(secret, key->secret_len, text, 8, output, &outLen);
+    }
 
     int offset = output[outLen-1] & 0xf;
 
@@ -411,49 +437,63 @@ calcToken(struct OTPKey *key, uint32_t counter)
     return bin_code;
 }
 
-// Only SHA1, 6 digits, 30 s are implemented; anything else must not show a
-// code that would look valid but be wrong.
+// SHA1, SHA256 or SHA512, 6 to 8 digits, any period that parsed (1 to 255 s). Anything else
+// must not show a code that would look valid but be wrong.
 int
 totp_supported(const struct OTPKey *key)
 {
-    return (key->algorithm == NULL || strcasecmp(key->algorithm, "SHA1") == 0)
-        && key->digits == DEFAULT_DIGITS
-        && key->period == DEFAULT_PERIOD;
+    return hashSize(key) != 0
+        && key->digits >= DEFAULT_DIGITS && key->digits <= TOTP_MAX_DIGITS
+        && key->period != 0;
 }
 
 void
-totp_code(struct OTPKey *key, uint32_t counter, char out[7])
+totp_at(const struct OTPKey *key, time_t now, char out[TOTP_CODE_SIZE])
 {
     if (totp_supported(key))
-        snprintf(out, 7, "%06lu", (unsigned long)mod_hotp(calcToken(key, counter)));
+        snprintf(out, TOTP_CODE_SIZE, "%0*lu", key->digits,
+                 (unsigned long)mod_hotp(calcToken(key, (uint64_t)now / key->period), key->digits));
     else
         strcpy(out, "------");
 }
 
-// RFC 6238 appendix B, SHA1, cut to 6 digits: the public seed and four instants with their codes,
-// through the same code function as the real keys. The seed is given as bytes, so Base32 decoding
-// is left to the host tests (in Base32 the secret scanner would flag it).
+// RFC 6238 appendix B: the public seeds and four instants with their codes, through the same code
+// function as the real keys. SHA1 cut to 6 digits, which is what most keys are, then the three
+// algorithms with 8. The seeds are given as bytes, so Base32 decoding is left to the host tests
+// (in Base32 the secret scanner would flag them).
 int
 totp_selftest(void)
 {
+    static const uint32_t times[4] = {59, 1111111109, 1234567890, 2000000000};
     static const struct
     {
-        uint32_t t;
-        const char *code;
-    } vec[] = {{59, "287082"}, {1111111109, "081804"}, {1234567890, "005924"}, {2000000000, "279037"}};
-    char seed[] = "12345678901234567890";
-    struct OTPKey key = {0};
-    key.secret = seed;
-    key.secret_len = 20;
-    key.digits = DEFAULT_DIGITS;
-    key.period = DEFAULT_PERIOD;
-    size_t i;
-    for (i = 0; i < sizeof(vec) / sizeof(vec[0]); i++)
+        const char *algorithm;
+        int seedLen;   // the seed is the digits 1234567890 over and over, this many
+        int digits;
+        const char *code[4];
+    } set[] = {
+        {"SHA1", 20, 6, {"287082", "081804", "005924", "279037"}},
+        {"SHA1", 20, 8, {"94287082", "07081804", "89005924", "69279037"}},
+        {"SHA256", 32, 8, {"46119246", "68084774", "91819424", "90698825"}},
+        {"SHA512", 64, 8, {"90693936", "25091201", "93441116", "38618901"}},
+    };
+    char seed[] = "1234567890123456789012345678901234567890123456789012345678901234";
+    size_t i, j;
+    for (i = 0; i < sizeof(set) / sizeof(set[0]); i++)
     {
-        char out[7];
-        totp_code(&key, vec[i].t / TOTP_PERIOD, out);
-        if (strcmp(out, vec[i].code) != 0)
-            return 0;
+        struct OTPKey key = {0};
+        key.algorithm = (char *)set[i].algorithm;
+        key.secret = seed;
+        key.secret_len = set[i].seedLen;
+        key.digits = set[i].digits;
+        key.period = DEFAULT_PERIOD;
+        for (j = 0; j < 4; j++)
+        {
+            char out[TOTP_CODE_SIZE];
+            totp_at(&key, times[j], out);
+            if (strcmp(out, set[i].code[j]) != 0)
+                return 0;
+        }
     }
     return 1;
 }
