@@ -63,7 +63,7 @@ otpauth://totp/<name2>?algorithm=SHA1&digits=6&issuer=<issuer2>&period=30&secret
 
 *(v0.1.0)* The screen showed 11 codes at once; the last row was a footer such as `UTC 2026-11-26 04:08:54  6 s  v0.1.0` (the UTC time in use, the seconds left for the current code, the version). In either version, compare the UTC time with a clock you trust (`date -u` on a computer). If it is off by whole hours, the time zone or Daylight Saving setting of the PSP is wrong, and every code will be wrong with it. *(v0.3.0)* The header shows both settings, for example `UTC-03:00  DST off`, so a wrong one shows without another clock. *(v0.2.1)* A date before 2025, as after the PSP's clock was reset, shows in amber with "clock not set?".
 
-The program only reads `OTPAUTH_KEYS`, so different versions can be installed side by side in different game folders (for example `ms0:/PSP/GAME/TOTP4PSP_V2/`). The XMB title shows the version, for example "TOTP 4 PSP v0.2.0".
+The program only reads `OTPAUTH_KEYS`, so different versions can be installed side by side in different game folders (for example `ms0:/PSP/GAME/TOTP4PSP_V2/`). The XMB title shows the version, for example "TOTP 4 PSP v0.2.0". *(v0.4.0)* When there is an `OTPAUTH_KEYS.ENC`, v0.4.0 and later read that file and nothing else, while older versions keep reading the plain `OTPAUTH_KEYS`: once the plain file is removed, v0.0.1 powers the PSP off at start and the other older versions show no keys.
 
 ## Encrypted key file (v0.4.0)
 
@@ -222,7 +222,7 @@ Prerequisites: a working installation of the [PSPDEV toolchain](https://pspdev.g
 
 The project uses the PSPSDK `build.mak`, not CMake. `make` overwrites the `EBOOT.PBP` and `totp_4_psp.elf` that are committed in the repository. The committed `totp_4_psp.elf` was built with `-ffile-prefix-map` so it carries no local paths; it strips to the same program (`DATA.PSP` inside the `EBOOT.PBP`) byte for byte.
 
-v0.1.0 and the v0.2 releases were built with:
+Every release of this fork, v0.1.0 to v0.4.1, was built with:
 
 | | |
 |---|---|
