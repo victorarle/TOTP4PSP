@@ -1,7 +1,10 @@
-# The host tests of totp.c and of tools/otpauth_enc.py (test/run.py), on every push.
-# They use the public RFC 6238 seed only. The PSP build is not made here.
+# The host tests of totp.c and of tools/otpauth_enc.py (test/run.py) on every push, a build for the PSP
+# with the toolchain the releases use, and (on tags and by hand) the mutation test. Public RFC 6238 seed only.
 name: Host tests
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -10,3 +13,45 @@ jobs:
         with:
           submodules: recursive
       - run: python3 test/run.py
+
+  # Builds the EBOOT with the PSPDEV release of the README and says whether it comes out as the one in the
+  # repository. Not yet run: until it has been seen green once it cannot fail the push (continue-on-error),
+  # and a different hash is a warning, because nobody knows yet whether Linux gives the same bytes as macOS.
+  psp-build:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      PSPDEV_SHA256: 5dc9d785a5fd490ee9d5204b90f715efb6c46940ba3944036bbef9c993c17713   # pspdev-ubuntu-latest-x86_64.tar.gz of v20261101
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: PSPDEV v20261101
+        run: |
+          sudo apt-get install -y libmpc3 libisl23
+          curl -fsSL -o "$RUNNER_TEMP/pspdev.tar.gz" https://github.com/pspdev/pspdev/releases/download/v20261101/pspdev-ubuntu-latest-x86_64.tar.gz
+          echo "$PSPDEV_SHA256  $RUNNER_TEMP/pspdev.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/pspdev.tar.gz" -C "$RUNNER_TEMP"
+          echo "PSPDEV=$RUNNER_TEMP/pspdev" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/pspdev/bin" >> "$GITHUB_PATH"
+      - name: Build, without warnings
+        run: |
+          sha256sum EBOOT.PBP > "$RUNNER_TEMP/committed.sha"
+          rm -f EBOOT.PBP totp_4_psp.elf
+          make CC="psp-gcc -ffile-prefix-map=$PWD=. -ffile-prefix-map=$PSPDEV=/pspdev" CXX="psp-g++ -ffile-prefix-map=$PWD=. -ffile-prefix-map=$PSPDEV=/pspdev" 2>&1 | tee build.log
+          if grep -i warning build.log; then echo "::error::the build has warnings"; exit 1; fi
+      - name: Same bytes as the EBOOT.PBP in the repository?
+        run: |
+          built=$(sha256sum EBOOT.PBP | cut -d' ' -f1)
+          committed=$(cut -d' ' -f1 "$RUNNER_TEMP/committed.sha")
+          if [ "$built" = "$committed" ]; then echo "reproduced: $built"; else echo "::warning::built $built, the repository has $committed"; fi
+
+  mutate:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: python3 test/mutate.py
