@@ -9,7 +9,7 @@ The user must provide their own OTPAUTH_KEYS file with each line as a seperate T
 
 Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPSFSC-k?t=2512s
 
-> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), and a self-test, the time zone on screen and the next code (v0.3.0); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)* or *(v0.3.0)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
+> **This is a fork** of [arcyleung/TOTP4PSP](https://github.com/arcyleung/TOTP4PSP) (v0.0.1) with bug fixes (v0.1.0), a new screen (v0.2.0), decoded account names (v0.2.1), a self-test, the time zone on screen and the next code (v0.3.0), and the issuer and the battery charge on screen (v0.3.1); see the table below. The program, the talk and the original text of this README are Arthur Leung's; the section below and the notes marked *(v0.1.0)*, *(v0.2.0)*, *(v0.2.1)*, *(v0.3.0)* or *(v0.3.1)* describe what the fork changes. See [Credits and licenses](#credits-and-licenses) for everyone whose work is in here. The original repository also has an open [pull request](https://github.com/arcyleung/TOTP4PSP/pull/1) from its author with an overlapping fix for the key-length bug; this fork was developed and tested separately.
 
 ## What the fork changes
 | v0.0.1 | This fork |
@@ -21,8 +21,8 @@ Here is a YouTube link to my PSPHDC24' talk: https://www.youtube.com/live/0rxTPS
 | No way to tell which time the codes are computed from | *(v0.1.0)* A footer shows the UTC date and time in use and the seconds left for the current code. *(v0.3.0)* The header shows the time zone and Daylight Saving settings the PSP takes off its local time to get UTC |
 | Parameter names matched by an 8-bit hash, so unrelated names could be taken for `secret` or `digits` | *(v0.1.0)* Names are compared exactly |
 | Does not build from a fresh clone (broken submodule URL, missing include path) nor with GCC 14 or newer | *(v0.1.0)* Builds with `git clone --recurse-submodules` and `make` on the current PSPDEV toolchain |
-| A plain list of small codes; Up/Down scroll it | *(v0.2.0)* The selected key in a band, with large digits and a countdown ring; the D-pad or the analog stick slide to the next key. *(v0.3.0)* In the last 5 seconds, the next code shows next to the ring |
-| Account names show URI escapes as written (`Issuer%3Ame%40example.com`) | *(v0.2.1)* Escapes are decoded, and accented names show their accents |
+| A plain list of small codes; Up/Down scroll it | *(v0.2.0)* The selected key in a band, with large digits and a countdown ring; the D-pad or the analog stick slide to the next key. *(v0.3.0)* In the last 5 seconds, the next code shows next to the ring. *(v0.3.1)* The header shows the battery charge |
+| Account names show URI escapes as written (`Issuer%3Ame%40example.com`) | *(v0.2.1)* Escapes are decoded, and accented names show their accents. *(v0.3.1)* The selected key shows its `issuer` in front of the name |
 | A PSP whose clock was reset gives wrong codes with no sign of it | *(v0.2.1)* A date before 2025 shows in amber with "clock not set?" |
 
 **Status:** v0.1.0 was tested on a PSP with custom firmware on 2026-11-26: five accounts, among them one with a 64-byte secret, match a phone authenticator, and a real login used a code read from the PSP. The same 64-byte account shows a wrong code on the original v0.0.1; the footer's UTC time matches the computer's. v0.2.0 was tested on the same PSP on 2026-11-26: the accounts match, and the new screen, the D-pad, the analog stick and the slide work; v0.2.1 was checked there too before release, and v0.3.0 on 2026-11-29 (time zone in the header, accounts, next code). The `EBOOT.PBP` in this repository is v0.3.0 (SHA-256 `67cc1b2919be07a2eb04f5a14c61ac0ee3113c980a16e1be7dd8737971c2aade`): the build checked on the PSP with the version number changed. The code computation is the same as in v0.1.0; the key file is read the same way too, except that v0.2.1 decodes `%XX` escapes in account names. Earlier binaries are in the history at tags `v0.2.1` (`2f2b2e74c786bc5b1464e045b468a91bff8b6f6ab06ab2c67984090571d2a70d`), `v0.2.0` (`8dd155dca9c0acfb9c165bb7745dc86908f1c5eb1aa464b1148da56a4e4d4f95`), `v0.1.0` (`1da1c460277ebfcaaf1b2a97a0e798260ab157be55d0421f50101a4e2048121d`, no icon) and `v0.0.1`.
@@ -55,7 +55,7 @@ otpauth://totp/<name2>?algorithm=SHA1&digits=6&issuer=<issuer2>&period=30&secret
 3. Ensure the system time of the PSP is correctly set in "Settings" > "Date & Time Settings", either set manually or via internet, and also paying attention to whether Daylight Saving Time is enabled. 
 4. Launch the app from the XMB as you would with any homebrew. The screen displays up to 12 OTP codes at once but you can scroll with Up/Down on the Dpad.
 
-*(v0.2.0)* The selected key sits in a band with its code in large digits and a ring counting down the seconds left (amber for the last 5). Up/Down or the analog stick move the selection; hold to go faster. *(v0.3.0)* While the ring is amber, the next code shows in small amber digits left of it, so it can be typed as soon as the current one expires.
+*(v0.2.0)* The selected key sits in a band with its code in large digits and a ring counting down the seconds left (amber for the last 5). Up/Down or the analog stick move the selection; hold to go faster. *(v0.3.0)* While the ring is amber, the next code shows in small amber digits left of it, so it can be typed as soon as the current one expires. *(v0.3.1)* The selected key shows as `Issuer: name` when it has an `issuer=` that its name does not already start with, and the header shows the battery charge in percent, amber when low.
 
 <p align="center"><img src="docs/screen.png" width="100%" alt="Two TOTP4PSP v0.2.1 screens: the first key selected at the top of the list, and the seventh key selected with 5 seconds left, its ring turned amber" /></p>
 
@@ -72,7 +72,7 @@ The following fields and parameters are currently supported:
 algorithm=[SHA1]        <- TODO: Implement SHA256|SHA512 
 digits=[6]              <- TODO: Implement 8 digits
 period=[30s]            <- TODO: Implement 60s
-issuer=<any string>     <- TODO: Display it in some useful way
+issuer=<any string>     <- (v0.3.1) shown in front of the name of the selected key
 secret=<base32 secret>
 ```
 
@@ -115,6 +115,7 @@ This builds `test/host` with AddressSanitizer and UndefinedBehaviorSanitizer and
 - URI parameters: defaults, and `------` for SHA256, 8 digits or 60 s; percent-encoded account names (v0.2.1)
 - the footer text
 - the self-test against the RFC 6238 vectors and the time zone text (v0.3.0)
+- the label with the issuer (v0.3.1)
 
 `python3 test/run.py --host <binary> --expect v0.0.1` runs the same cases against a binary built from the unfixed code and expects exactly the v0.0.1 defects, which shows that the test can see them.
 
