@@ -1,378 +1,378 @@
-# Arquivo de contas cifrado com senha (desenho, 29/11/2026)
+# Password-encrypted key file (design, 2026-11-29)
 
-Desenho aprovado pelo Victor em 29/11/2026 e implementado no mesmo ramo, hoje sobre `main` = `154c304` (v0.3.2). Conferido no Mac e no PPSSPP. No PSP (PSP-3000, 29/11/2026), o Victor testou a build sobre a v0.3.1 e depois a sobre a v0.3.2: o teclado abre, a senha destrava e a lista aparece. A derivação de 10.000 iterações levou 1,58 s. Lançado como v0.4.0 em 29/11/2026. Onde a implementação mudou um detalhe do desenho, o texto abaixo já está atualizado.
+Design approved by Victor on 2026-11-29 and implemented on the same branch, then on top of `main` = `154c304` (v0.3.2). Checked on the Mac and in PPSSPP. On the PSP (PSP-3000, 2026-11-29), Victor tested the build on top of v0.3.1 and then the one on top of v0.3.2: the keyboard opens, the password unlocks and the list appears. The derivation of 10,000 iterations took 1.58 s. Released as v0.4.0 on 2026-11-29. Where the implementation changed a detail of the design, the text below has already been updated.
 
-Resumo: um arquivo novo, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, gerado no Mac a partir do `OTPAUTH_KEYS` de hoje, cifrado com uma senha que é digitada no teclado na tela do PSP toda vez que o app abre. Se o `.ENC` existe, o app lê só ele; se não existe, lê o texto puro como hoje. O formato do `OTPAUTH_KEYS` não muda e o app continua sem gravar nada no cartão.
+Summary: a new file, `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`, made on the Mac from today's `OTPAUTH_KEYS`, encrypted with a password that is typed on the PSP's on-screen keyboard every time the app opens. If the `.ENC` exists, the app reads only that file; if it does not, it reads the plain text as today. The format of `OTPAUTH_KEYS` does not change and the app still writes nothing to the memory stick.
 
-## 1. Modelo de ameaça
+## 1. Threat model
 
-**Protege:**
-- O cartão ou o PSP nas mãos de outra pessoa (perda, roubo, empréstimo, assistência): sem a senha, o arquivo não revela nomes de contas nem segredos.
-- O arquivo copiado e atacado num computador: o custo de cada tentativa de senha é multiplicado pelo número de iterações, e a senha recomendada (seção 4) deixa a busca fora de alcance.
-- Arquivo alterado (de propósito ou por defeito do cartão): é detectado antes de decifrar. O app nunca mostra código calculado a partir de dados alterados.
+**Protects:**
+- The memory stick or the PSP in someone else's hands (loss, theft, lending, repair): without the password, the file reveals neither account names nor secrets.
+- The file copied and attacked on a computer: the cost of each password guess is multiplied by the number of iterations, and the recommended password (section 4) puts the search out of reach.
+- A modified file (on purpose or by a memory stick fault): detected before decrypting. The app never shows a code computed from modified data.
 
-**Não protege:**
-- Enquanto o `OTPAUTH_KEYS` em texto puro continuar no cartão (até a migração da seção 9 terminar), nada está protegido.
-- Restos do texto puro em espaço livre do cartão FAT e em cópias de segurança antigas (seção 9).
-- Senha fraca ou escolhida de cabeça. A cifragem não compensa uma senha curta.
-- Alguém olhando a tela: o teclado do sistema mostra o que é digitado (a estrutura do diálogo não tem modo de senha).
-- O PSP ligado com o app aberto: depois de destravado, os segredos ficam na memória e os códigos na tela.
-- Programa adulterado: quem tem acesso de escrita ao cartão pode trocar o `EBOOT.PBP` (ou instalar um plugin) por um que guarde a senha digitada.
-- Reposição de um `.ENC` antigo: um arquivo válido mais velho, cifrado com a mesma senha, é aceito (o efeito é só ver a lista antiga).
-- O tamanho: o arquivo cifrado tem o tamanho do texto puro mais 48 bytes, o que dá uma ideia do número de contas.
-- O Mac onde o arquivo é gerado e o autenticador do celular, que continua sendo a fonte principal.
+**Does not protect:**
+- While the plain-text `OTPAUTH_KEYS` is still on the memory stick (until the migration in section 9 is finished), nothing is protected.
+- Remnants of the plain text in free space on the FAT memory stick and in old backups (section 9).
+- A weak password, or one made up in your head. Encryption does not make up for a short password.
+- Someone watching the screen: the system keyboard shows what is typed (the dialog structure has no password mode).
+- The PSP on with the app open: once unlocked, the secrets are in memory and the codes on screen.
+- A tampered program: whoever can write to the memory stick can replace `EBOOT.PBP` (or install a plugin) with one that keeps the typed password.
+- Putting back an old `.ENC`: an older valid file, encrypted with the same password, is accepted (the only effect is seeing the old list).
+- The size: the encrypted file is the size of the plain text plus 48 bytes, which gives an idea of the number of accounts.
+- The Mac where the file is made and the phone authenticator, which remains the main source.
 
-Esquecer a senha não tranca nada de vez: o `.ENC` é refeito a partir do autenticador principal.
+Forgetting the password locks nothing away for good: the `.ENC` is made again from the main authenticator.
 
-## 2. Formato do `OTPAUTH_KEYS.ENC`
+## 2. Format of `OTPAUTH_KEYS.ENC`
 
-Arquivo binário. Tamanho total = 48 + *n* bytes, onde *n* é o tamanho do texto puro (0 ≤ *n* ≤ 65.536).
+Binary file. Total size = 48 + *n* bytes, where *n* is the size of the plain text (0 ≤ *n* ≤ 65,536).
 
-| Posição | Tamanho | Campo | Conteúdo |
+| Offset | Size | Field | Content |
 |---|---|---|---|
-| 0 | 7 | assinatura | ASCII `TOTPENC` |
-| 7 | 1 | versão | `0x01` |
-| 8 | 4 | iterações | inteiro sem sinal, 32 bits, byte mais significativo primeiro |
-| 12 | 16 | sal | 16 bytes aleatórios, novos a cada cifragem |
-| 28 | *n* | texto cifrado | o conteúdo de um `OTPAUTH_KEYS`, cifrado |
-| 28 + *n* | 20 | MAC | HMAC-SHA1 completo (160 bits) dos bytes 0 a 28 + *n* − 1 |
+| 0 | 7 | signature | ASCII `TOTPENC` |
+| 7 | 1 | version | `0x01` |
+| 8 | 4 | iterations | unsigned 32-bit integer, most significant byte first |
+| 12 | 16 | salt | 16 random bytes, new at every encryption |
+| 28 | *n* | ciphertext | the content of an `OTPAUTH_KEYS`, encrypted |
+| 28 + *n* | 20 | MAC | full HMAC-SHA1 (160 bits) of bytes 0 to 28 + *n* − 1 |
 
-A versão define todos os algoritmos; não há campos de escolha. Outra assinatura ou outra versão é "arquivo inválido".
+The version defines every algorithm; there are no choice fields. Another signature or another version is "invalid file".
 
-**Chaves a partir da senha:**
+**Keys from the password:**
 
 ```
-MK    = PBKDF2-HMAC-SHA1(senha, sal, iterações, 20 bytes)      (um bloco só)
+MK    = PBKDF2-HMAC-SHA1(password, salt, iterations, 20 bytes)      (a single block)
 K_enc = HMAC-SHA1(MK, "TOTP4PSP enc")
 K_mac = HMAC-SHA1(MK, "TOTP4PSP mac")
 ```
 
-A senha entra como bytes ASCII, exatamente como digitada (sem cortar espaços, sem normalizar).
+The password goes in as ASCII bytes, exactly as typed (no trimming of spaces, no normalisation).
 
-**Cifragem** (fluxo em modo contador), com *j* = 0, 1, 2, …:
-
-```
-bloco_j   = HMAC-SHA1(K_enc, j em 4 bytes, mais significativo primeiro)     (20 bytes)
-cifrado   = texto puro XOR (bloco_0 ‖ bloco_1 ‖ …)
-```
-
-**Autenticação** (cifrar e depois autenticar):
+**Encryption** (stream in counter mode), with *j* = 0, 1, 2, …:
 
 ```
-MAC = HMAC-SHA1(K_mac, assinatura ‖ versão ‖ iterações ‖ sal ‖ texto cifrado)
+block_j    = HMAC-SHA1(K_enc, j in 4 bytes, most significant first)     (20 bytes)
+ciphertext = plain text XOR (block_0 ‖ block_1 ‖ …)
 ```
 
-Tudo o que vem antes do MAC é autenticado: assinatura, versão, iterações, sal e texto cifrado. Como o cabeçalho tem tamanho fixo e o MAC são sempre os últimos 20 bytes, o tamanho do arquivo também fica autenticado.
+**Authentication** (encrypt then authenticate):
 
-**Ordem de leitura no app:**
-1. Estrutura (sem senha): tamanho ≥ 48 e ≤ 48 + 65.536, assinatura, versão, iterações entre 1 e o teto. Falhou: "arquivo inválido", o teclado nem abre.
-2. Deriva `MK`, `K_enc`, `K_mac`; calcula o MAC e compara com o do arquivo em tempo constante.
-3. Só com o MAC certo: decifra e entrega as linhas ao mesmo leitor do `OTPAUTH_KEYS`.
-4. Apaga da memória senha, `MK`, chaves e fluxo.
+```
+MAC = HMAC-SHA1(K_mac, signature ‖ version ‖ iterations ‖ salt ‖ ciphertext)
+```
 
-Não há campo de nonce separado: ver a seção 3.
+Everything that comes before the MAC is authenticated: signature, version, iterations, salt and ciphertext. Since the header has a fixed size and the MAC is always the last 20 bytes, the file size is authenticated too.
 
-## 3. Escolha da cripto
+**Reading order in the app:**
+1. Structure (no password): size ≥ 48 and ≤ 48 + 65,536, signature, version, iterations between 1 and the ceiling. If that fails: "invalid file", and the keyboard does not even open.
+2. Derive `MK`, `K_enc`, `K_mac`; compute the MAC and compare it with the file's in constant time.
+3. Only with the right MAC: decrypt and hand the lines to the same reader as `OTPAUTH_KEYS`.
+4. Wipe the password, `MK`, the keys and the stream from memory.
 
-**Recomendação: manter a construção sobre HMAC-SHA1** (PBKDF2 + fluxo em contador + MAC), reaproveitando o `hmac-sha1/`, **com três mudanças** em relação ao rascunho das propostas.
+There is no separate nonce field: see section 3.
 
-### Revisão da construção
+## 3. Choice of cryptography
 
-| Ponto | Situação |
+**Recommendation: keep the construction on HMAC-SHA1** (PBKDF2 + counter-mode stream + MAC), reusing `hmac-sha1/`, **with three changes** from the draft in the feature proposals.
+
+### Review of the construction
+
+| Point | Status |
 |---|---|
-| Separação de chaves | Cifra e MAC usam chaves diferentes, derivadas de `MK` com rótulos distintos. Nenhuma chave serve a dois fins. |
-| PBKDF2 com saída maior que o hash | **Mudança 1.** Tirar 40 bytes do PBKDF2-HMAC-SHA1 custa dois blocos ao PSP, mas o atacante só precisa do bloco que dá a chave do MAC: ele pagaria metade. Por isso o PBKDF2 gera um bloco só (20 bytes) e as duas chaves saem dele por HMAC. Defensor e atacante pagam o mesmo. |
-| Reutilização de nonce | **Mudança 2.** Num fluxo, repetir chave + nonce entrega o XOR de dois textos, e aqui os textos são previsíveis (`otpauth://totp/…`). Como a chave já depende do sal e o sal é sorteado a cada cifragem, a chave nunca se repete e o contador sempre começa em zero numa chave nova. Um nonce separado viria do mesmo sorteio e não acrescentaria nada, então o campo saiu. A regra passa a ser uma só: **sal novo a cada cifragem**; a ferramenta sorteia com `secrets` e não tem opção para fixar o sal. |
-| Comparação do MAC | Em tempo constante (acumula o XOR dos 20 bytes e testa no fim), no PSP e no Mac (`hmac.compare_digest`). MAC inteiro, sem truncar. |
-| Arquivo truncado | Menos de 48 bytes: "arquivo inválido". Qualquer outro corte: o MAC não confere. Bytes a mais no fim: idem. |
-| Arquivo adulterado | Assinatura ou versão: "arquivo inválido". Iterações, sal, texto cifrado ou MAC: o MAC não confere, e nada é decifrado. |
-| Iterações adulteradas para um número enorme | Travaria o PSP calculando. O app recusa valores acima de um teto antes de derivar: 200.000 por enquanto (`ENC_MAX_ITERATIONS`), a acertar para cerca de 10 vezes o valor escolhido na seção 5. Baixar as iterações não ajuda o atacante: muda a chave e o MAC falha. |
-| Senha errada × arquivo danificado | **Não dá para distinguir.** A chave do MAC vem da senha; MAC errado pode ser qualquer um dos dois. A tela diz isso (seção 6) e a ferramenta do Mac imprime o SHA-256 do `.ENC`, para conferir a cópia do cartão com `shasum`. |
-| SHA-1 | As colisões conhecidas do SHA-1 não atingem o HMAC nem o PBKDF2. A segurança fica limitada pela senha, não pelos 160 bits. |
-| Texto conhecido | O começo do texto é previsível. Num fluxo gerado por HMAC isso só revela os bytes do fluxo daquelas posições, não a chave nem o resto. |
-| Limite do contador | Arquivo de no máximo 65.536 bytes (3.277 blocos): o contador de 32 bits nunca volta a zero. |
-| Custo no PSP | **Mudança 3.** O PBKDF2 guarda o estado do SHA-1 depois dos blocos de chave (interno e externo) e parte deles a cada iteração: 2 compressões por iteração, em vez das 4 de chamar `hmac_sha1()` inteiro. É a forma que o atacante usa; sem ela o PSP pagaria o dobro pelo mesmo resultado. Usa só `SHA1_Init`/`SHA1_Update`/`SHA1_Final`, que já estão no `hmac-sha1/`. |
+| Key separation | Encryption and MAC use different keys, derived from `MK` with distinct labels. No key serves two purposes. |
+| PBKDF2 with output larger than the hash | **Change 1.** Taking 40 bytes out of PBKDF2-HMAC-SHA1 costs the PSP two blocks, but the attacker only needs the block that gives the MAC key: they would pay half. So PBKDF2 produces a single block (20 bytes) and both keys come out of it by HMAC. Defender and attacker pay the same. |
+| Nonce reuse | **Change 2.** In a stream cipher, repeating key + nonce gives away the XOR of two texts, and here the texts are predictable (`otpauth://totp/…`). Since the key already depends on the salt and the salt is drawn at every encryption, the key never repeats and the counter always starts at zero on a new key. A separate nonce would come from the same random draw and add nothing, so the field was dropped. There is now a single rule: **a new salt at every encryption**; the tool draws it with `secrets` and has no option to fix the salt. |
+| MAC comparison | In constant time (accumulates the XOR of the 20 bytes and tests at the end), on the PSP and on the Mac (`hmac.compare_digest`). Full MAC, not truncated. |
+| Truncated file | Under 48 bytes: "invalid file". Any other cut: the MAC does not match. Extra bytes at the end: same. |
+| Tampered file | Signature or version: "invalid file". Iterations, salt, ciphertext or MAC: the MAC does not match, and nothing is decrypted. |
+| Iterations tampered to a huge number | Would hang the PSP computing. The app refuses values above a ceiling before deriving: 200,000 for now (`ENC_MAX_ITERATIONS`), to be set to about 10 times the value chosen in section 5. Lowering the iterations does not help the attacker: it changes the key and the MAC fails. |
+| Wrong password vs damaged file | **Cannot be told apart.** The MAC key comes from the password; a wrong MAC can be either. The screen says so (section 6) and the Mac tool prints the SHA-256 of the `.ENC`, to check the memory stick's copy with `shasum`. |
+| SHA-1 | The known SHA-1 collisions do not affect HMAC or PBKDF2. Security is bounded by the password, not by the 160 bits. |
+| Known plaintext | The start of the text is predictable. In an HMAC-generated stream that only reveals the stream bytes at those positions, not the key nor the rest. |
+| Counter limit | File of at most 65,536 bytes (3,277 blocks): the 32-bit counter never wraps to zero. |
+| Cost on the PSP | **Change 3.** PBKDF2 keeps the SHA-1 state after the key blocks (inner and outer) and starts from them at each iteration: 2 compressions per iteration, instead of the 4 of calling the whole `hmac_sha1()`. That is the form the attacker uses; without it the PSP would pay double for the same result. It uses only `SHA1_Init`/`SHA1_Update`/`SHA1_Final`, which are already in `hmac-sha1/`. |
 
-O risco que sobra é o de toda construção montada à mão: erro de implementação. A defesa é que cada peça é padrão (PBKDF2 da RFC 8018, HMAC da RFC 2104, cifrar e depois autenticar) e o formato inteiro é conferido por duas implementações independentes: o C do app e o Python da ferramenta (`hashlib`/`hmac`, que usam o OpenSSL). Os testes da seção 8 cruzam as duas.
+The remaining risk is that of any hand-assembled construction: an implementation error. The defence is that every piece is standard (PBKDF2 from RFC 8018, HMAC from RFC 2104, encrypt then authenticate) and the whole format is checked by two independent implementations: the app's C and the tool's Python (`hashlib`/`hmac`, which use OpenSSL). The tests in section 8 cross-check the two.
 
-### Alternativa descartada: Monocypher
+### Rejected alternative: Monocypher
 
-Monocypher (um arquivo `.c` de licença livre, com auditoria publicada) daria ChaCha20-Poly1305 e Argon2i.
+Monocypher (a single `.c` file under a free license, with a published audit) would give ChaCha20-Poly1305 and Argon2i.
 
-- **A favor:** cifra autenticada pronta, sem composição manual; Argon2i exige memória, o que encarece o ataque com placas de vídeo, coisa que o PBKDF2-HMAC-SHA1 não faz.
-- **Contra:** alguns milhares de linhas de código de terceiros num app que hoje não tem nenhuma além do SHA-1; a biblioteca padrão do Python não tem ChaCha20-Poly1305 nem Argon2, então a ferramenta do Mac dependeria de pacotes instalados (`cryptography`, `argon2-cffi`) ou viraria um programa em C compilado junto; perde-se a conferência cruzada com uma implementação independente que já vem no Mac; e o ganho do Argon2i no PSP é incerto: processador de 222 a 333 MHz, binário em `-O0`, aritmética de 64 bits em 32 bits, poucos megabytes disponíveis, tempo não medido.
-- **O que decide:** nos dois casos o PSP é ordens de grandeza mais lento que o hardware do atacante, e o trabalho que cabe em 2 s no PSP é pequeno para ele. Quem segura o ataque é o tamanho da senha. A vantagem do Argon2i equivale a poucos bits; uma letra a mais na senha dá 4,7.
+- **For:** ready-made authenticated encryption, no manual composition; Argon2i needs memory, which makes GPU attacks more expensive, something PBKDF2-HMAC-SHA1 does not do.
+- **Against:** a few thousand lines of third-party code in an app that today has none besides SHA-1; Python's standard library has neither ChaCha20-Poly1305 nor Argon2, so the Mac tool would depend on installed packages (`cryptography`, `argon2-cffi`) or become a C program compiled alongside; the cross-check against an independent implementation that already ships with the Mac is lost; and the gain from Argon2i on the PSP is uncertain: a 222 to 333 MHz processor, a binary at `-O0`, 64-bit arithmetic on 32 bits, a few megabytes available, time not measured.
+- **What decides it:** in both cases the PSP is orders of magnitude slower than the attacker's hardware, and the work that fits in 2 s on the PSP is small for them. What holds off the attack is the length of the password. Argon2i's advantage is worth a few bits; one more letter in the password gives 4.7.
 
-Se o Victor quiser usar senha curta (8 a 10 caracteres), nenhuma das duas opções protege o arquivo copiado.
+If Victor wants a short password (8 to 10 characters), neither option protects the copied file.
 
-## 4. Entrada da senha
+## 4. Entering the password
 
-### Teclado na tela do sistema
+### The system on-screen keyboard
 
-Conferido em `pspdev/psp/sdk/include/psputility_osk.h` e `psputility.h` (PSPDEV `v20261101`) e no exemplo oficial do PSPSDK (`src/samples/utility/osk/main.c`, lido do repositório público; a instalação local não traz os exemplos de `utility`). Os stubs `sceUtilityOskInitStart`, `sceUtilityOskShutdownStart`, `sceUtilityOskUpdate` e `sceUtilityOskGetStatus` estão em `libpsputility.a`, que o `Makefile` já liga.
+Checked in `pspdev/psp/sdk/include/psputility_osk.h` and `psputility.h` (PSPDEV `v20261101`) and in the official PSPSDK sample (`src/samples/utility/osk/main.c`, read from the public repository; the local installation does not include the `utility` samples). The stubs `sceUtilityOskInitStart`, `sceUtilityOskShutdownStart`, `sceUtilityOskUpdate` and `sceUtilityOskGetStatus` are in `libpsputility.a`, which the `Makefile` already links.
 
-**Convivência com o laço de `sceGu`.** O diálogo não toma a tela: o app continua dono do laço e chama o teclado a cada quadro. A ordem do exemplo oficial, que é a do laço do `main.c`:
+**Living with the `sceGu` loop.** The dialog does not take over the screen: the app still owns the loop and calls the keyboard every frame. The order of the official sample, which is that of the loop in `main.c`:
 
 ```
-guStart()  →  desenho do app  →  sceGuFinish()  →  sceGuSync(0, 0)
+guStart()  →  app drawing  →  sceGuFinish()  →  sceGuSync(0, 0)
 →  sceUtilityOskGetStatus():
-       VISIBLE → sceUtilityOskUpdate(1)          (o teclado se desenha por cima do quadro do app)
+       VISIBLE → sceUtilityOskUpdate(1)          (the keyboard draws itself over the app's frame)
        QUIT    → sceUtilityOskShutdownStart()
-       NONE    → o diálogo terminou: ler o resultado
+       NONE    → the dialog has finished: read the result
 →  sceDisplayWaitVblankStart()  →  flipScreen()
 ```
 
-Enquanto o teclado está aberto, o app desenha só o fundo e o cabeçalho e não lê os botões. O texto volta em `SceUtilityOskData.outtext` e `result` diz se foi cancelado (`PSP_UTILITY_OSK_RESULT_CANCELLED`).
+While the keyboard is open, the app draws only the background and the header and does not read the buttons. The text comes back in `SceUtilityOskData.outtext` and `result` says whether it was cancelled (`PSP_UTILITY_OSK_RESULT_CANCELLED`).
 
-Três pontos dos headers que pedem cuidado:
-- **Estados.** O `psputility_osk.h` define um `SceUtilityOskState` com seis valores, mas o comentário de `sceUtilityOskGetStatus()` manda usar `pspUtilityDialogState` (cinco valores, numeração diferente), e é este que o exemplo usa. O app usa `PSP_UTILITY_DIALOG_*`.
-- **Campo `unk_24`.** O header diz "Pass 0"; o exemplo oficial passa 1. O app segue o exemplo e isso entra no teste do aparelho.
-- **Campos comuns.** `base.size`, idioma e troca de X/O lidos do sistema (`PSP_SYSTEMPARAM_ID_INT_LANGUAGE`, `PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP`) e as prioridades das threads como no exemplo (17, 19, 18, 16).
+Three points in the headers that need care:
+- **States.** `psputility_osk.h` defines a `SceUtilityOskState` with six values, but the comment on `sceUtilityOskGetStatus()` says to use `pspUtilityDialogState` (five values, different numbering), and that is the one the sample uses. The app uses `PSP_UTILITY_DIALOG_*`.
+- **The `unk_24` field.** The header says "Pass 0"; the official sample passes 1. The app follows the sample and this goes into the device test.
+- **Common fields.** `base.size`, language and X/O swap read from the system (`PSP_SYSTEMPARAM_ID_INT_LANGUAGE`, `PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP`) and thread priorities as in the sample (17, 19, 18, 16).
 
-**Codificação.** `desc`, `intext` e `outtext` são `unsigned short *`: uma unidade de 16 bits por caractere, terminada em zero. O header não dá nome à codificação; o exemplo trata cada unidade como um código de caractere e só imprime as de 32 a 127. Para não depender de mais nada, **a senha é só ASCII imprimível** (códigos 32 a 126): o app converte cada unidade em um byte e, se vier algo fora dessa faixa, trata como senha errada sem derivar; a ferramenta do Mac recusa cifrar com senha fora dessa faixa. Isso também elimina o problema de acentos com mais de uma forma de codificar. O teclado abre só com letras, dígitos e símbolos latinos (`PSP_UTILITY_OSK_INPUTTYPE_LATIN_*`, constante `OSK_INPUT` no `main.c`; o exemplo oficial passa 0, que libera tudo, e é o valor de reserva se a máscara der problema no aparelho), limite de 64 caracteres. Depois que o teclado fecha, o app repõe o estado de desenho do `sceGu` que ele usa, porque o teclado desenha com o mesmo motor gráfico.
+**Encoding.** `desc`, `intext` and `outtext` are `unsigned short *`: one 16-bit unit per character, zero-terminated. The header does not name the encoding; the sample treats each unit as a character code and only prints those from 32 to 127. So as not to depend on anything else, **the password is printable ASCII only** (codes 32 to 126): the app converts each unit into a byte and, if anything outside that range comes back, treats it as a wrong password without deriving; the Mac tool refuses to encrypt with a password outside that range. This also removes the problem of accented letters with more than one encoding. The keyboard opens with Latin letters, digits and symbols only (`PSP_UTILITY_OSK_INPUTTYPE_LATIN_*`, constant `OSK_INPUT` in `main.c`; the official sample passes 0, which allows everything, and that is the fallback value if the mask causes trouble on the device), with a limit of 64 characters. After the keyboard closes, the app restores the `sceGu` drawing state it uses, because the keyboard draws with the same graphics engine.
 
-**Memória para o diálogo: risco a conferir no aparelho.** O `main.c` declara `PSP_HEAP_THRESHOLD_SIZE_KB(0)`. Pelo `src/libcglue/glue.c` do PSPSDK, isso faz o heap do app ocupar todo o maior bloco livre de memória (`sceKernelMaxFreeMemSize()` menos o limiar, que aqui é zero; o padrão seria 512 KB). O teclado do sistema precisa de memória para carregar os módulos dele; não achei nos headers quanto. Implementado: reserva de 4 MB (`PSP_HEAP_THRESHOLD_SIZE_KB(4096)`), valor de partida a confirmar no PSP. O app usa pouca memória (duas fontes, a lista de contas); se o teclado não abrir, a tela mostra o código de erro devolvido, para ajustar.
+**Memory for the dialog: a risk to check on the device.** `main.c` declares `PSP_HEAP_THRESHOLD_SIZE_KB(0)`. According to the PSPSDK's `src/libcglue/glue.c`, this makes the app's heap take up the whole largest free block of memory (`sceKernelMaxFreeMemSize()` minus the threshold, which here is zero; the default would be 512 KB). The system keyboard needs memory to load its modules; I did not find how much in the headers. Implemented: a 4 MB reserve (`PSP_HEAP_THRESHOLD_SIZE_KB(4096)`), a starting value to confirm on the PSP. The app uses little memory (two fonts, the list of accounts); if the keyboard does not open, the screen shows the error code returned, so it can be adjusted.
 
-**PPSSPP.** O binário do PPSSPP 1.19.2 instalado traz `PSPOskDialog` e as quatro funções, então o diálogo existe no emulador. Mas o emulador não carrega módulos de verdade (não revela o problema de memória) e a prévia automática (`test/preview.sh`) usa botões roteirizados que não chegam ao teclado do emulador. Na prévia, a senha vem fixa pela compilação `-DUI_PREVIEW`; o teclado de verdade só se testa no PSP.
+**PPSSPP.** The installed PPSSPP 1.19.2 binary contains `PSPOskDialog` and the four functions, so the dialog exists in the emulator. But the emulator does not load real modules (it does not reveal the memory problem), and the automated preview (`test/preview.sh`) uses scripted buttons that do not reach the emulator's keyboard. In the preview, the password is fixed at build time by `-DUI_PREVIEW`; the real keyboard can only be tested on the PSP.
 
-### Tamanho mínimo da senha
+### Minimum password length
 
-Conta contra o arquivo copiado. Uma tentativa de senha custa `iterações` HMAC-SHA1. Uma placa de vídeo de ponta faz da ordem de 2 × 10¹⁰ HMAC-SHA1 por segundo (o hashcat em WPA2, que é PBKDF2-HMAC-SHA1 com 8.192 HMAC por tentativa, dá cerca de 2,3 a 2,7 milhões de tentativas por segundo numa RTX 4090, em medições publicadas por usuários). Com 10 placas e 10.000 iterações: 2 × 10⁷ senhas por segundo.
+The calculation is against the copied file. One password guess costs `iterations` HMAC-SHA1. A top-end graphics card does on the order of 2 × 10¹⁰ HMAC-SHA1 per second (hashcat on WPA2, which is PBKDF2-HMAC-SHA1 with 8,192 HMACs per guess, gives about 2.3 to 2.7 million guesses per second on an RTX 4090, in measurements published by users). With 10 cards and 10,000 iterations: 2 × 10⁷ passwords per second.
 
-| Senha (sorteada, não escolhida) | Bits | Tempo para esgotar |
+| Password (drawn at random, not chosen) | Bits | Time to exhaust |
 |---|---|---|
-| 8 dígitos | 26,6 | 5 segundos |
-| 8 letras minúsculas | 37,6 | 3 horas |
-| 10 letras minúsculas | 47,0 | 82 dias |
-| 4 palavras de uma lista de 7.776 | 51,7 | 6 anos |
-| 12 letras minúsculas | 56,4 | 150 anos |
-| 12 letras minúsculas e dígitos | 62,0 | 7.500 anos |
-| 5 palavras de uma lista de 7.776 | 64,6 | 45 mil anos |
-| 14 letras minúsculas | 65,8 | 100 mil anos |
+| 8 digits | 26.6 | 5 seconds |
+| 8 lowercase letters | 37.6 | 3 hours |
+| 10 lowercase letters | 47.0 | 82 days |
+| 4 words from a list of 7,776 | 51.7 | 6 years |
+| 12 lowercase letters | 56.4 | 150 years |
+| 12 lowercase letters and digits | 62.0 | 7,500 years |
+| 5 words from a list of 7,776 | 64.6 | 45 thousand years |
+| 14 lowercase letters | 65.8 | 100 thousand years |
 
-O tempo médio é a metade. A tabela escala em linha reta: metade das iterações ou o dobro de placas corta os tempos pela metade.
+The average time is half. The table scales linearly: half the iterations or twice the cards cuts the times in half.
 
-**Recomendação: 14 letras minúsculas sorteadas** (ou 5 palavras sorteadas), geradas no gerenciador de senhas e guardadas nele. Só minúsculas porque é o que se digita mais rápido no teclado do PSP, sem trocar de modo. **Piso: 12 caracteres**, e a ferramenta do Mac recusa cifrar com menos. O piso vale para senha sorteada; uma frase escolhida de cabeça com 12 letras tem muito menos que 56 bits e cai em dicionário.
+**Recommendation: 14 random lowercase letters** (or 5 random words), generated in the password manager and kept there. Lowercase only because that is the fastest to type on the PSP keyboard, without switching modes. **Floor: 12 characters**, and the Mac tool refuses to encrypt with fewer. The floor applies to a random password; a 12-letter phrase made up in your head has far fewer than 56 bits and falls to a dictionary.
 
-O app não impõe tamanho: aceita qualquer senha que confira com o arquivo.
+The app imposes no length: it accepts any password that matches the file.
 
-## 5. Número de iterações
+## 5. Number of iterations
 
-O número fica no cabeçalho do arquivo, não no programa: mudar o valor é cifrar de novo no Mac, sem recompilar.
+The number is in the file header, not in the program: changing the value means encrypting again on the Mac, without rebuilding.
 
-**O que não se sabe:** quantas iterações por segundo o PSP faz. O binário é `-O0` e o SHA-1 em `-O0` é lento. Minha estimativa, sem medição, é algo entre 5 mil e 30 mil por segundo.
+**What is not known:** how many iterations per second the PSP does. The binary is `-O0`, and SHA-1 at `-O0` is slow. My estimate, without measurement, is somewhere between 5 thousand and 30 thousand per second.
 
-**Valor de partida: 10.000**, só para o primeiro teste.
+**Starting value: 10,000**, only for the first test.
 
-**Medido em 29/11/2026: 10.000 iterações em 1,58 s**, cerca de 6.300 por segundo, dentro da estimativa. Para 2 s a conta dá 12.658; **valor final: 12.000** (1,9 s; 43.000 desde a v0.4.1, seção 11), que passou a ser o padrão da ferramenta. O teto de 200.000 fica como está: são 32 s no pior caso, com um arquivo adulterado. Com 12.000 em vez de 10.000, os tempos da tabela da seção 4 crescem 20% (12 minúsculas: 180 anos; 14: 120 mil anos). A diferença para os 10.000 é de um quarto de bit: o `.ENC` do primeiro teste pode ficar até a próxima vez que o arquivo for cifrado.
+**Measured on 2026-11-29: 10,000 iterations in 1.58 s**, about 6,300 per second, within the estimate. For 2 s that gives 12,658; **final value: 12,000** (1.9 s; 43,000 since v0.4.1, section 11), which became the tool's default. The ceiling of 200,000 stays as it is: that is 32 s in the worst case, with a tampered file. With 12,000 instead of 10,000, the times in the table in section 4 grow by 20% (12 lowercase: 180 years; 14: 120 thousand years). The difference from 10,000 is a quarter of a bit: the `.ENC` from the first test can stay until the next time the file is encrypted.
 
-**Plano de medição (o Victor roda no aparelho):**
-1. A tela de erro de senha mostra o custo da última tentativa: `10000 iterations, 2.31 s` (tempo medido com `sceKernelLibcGettimeofday` em volta da derivação). Fica no app de vez; não é compilação especial.
-2. No Mac, o Victor cifra o `OTPAUTH_KEYS` com 10.000 iterações e põe o `.ENC` no cartão.
-3. No PSP, abre o app e digita uma senha errada de uma letra (o custo é o mesmo de uma certa). Anota o tempo. Repete duas vezes.
-4. Conta: `iterações = 10.000 × tempo desejado ÷ tempo medido`, arredondado para baixo ao milhar.
-5. Cifra de novo com o valor final (`--iterations N --force`); o teto do app passa a 10 vezes esse valor, se os 200.000 atuais não servirem.
+**Measurement plan (Victor runs it on the device):**
+1. The wrong-password screen shows the cost of the last attempt: `10000 iterations, 2.31 s` (time measured with `sceKernelLibcGettimeofday` around the derivation). It stays in the app for good; it is not a special build.
+2. On the Mac, Victor encrypts `OTPAUTH_KEYS` with 10,000 iterations and puts the `.ENC` on the memory stick.
+3. On the PSP, he opens the app and types a one-letter wrong password (the cost is the same as for a right one). He notes the time. Repeats twice.
+4. Calculation: `iterations = 10,000 × desired time ÷ measured time`, rounded down to the thousand.
+5. Encrypt again with the final value (`--iterations N --force`); the app's ceiling becomes 10 times that value, if the current 200,000 does not fit.
 
-**Tempo desejado: 2 s** (proposta; decisão do Victor). Dobrar o tempo de espera dá 1 bit; uma letra a mais na senha dá 4,7. Não vale esperar muito.
+**Desired time: 2 s** (proposal; Victor's decision). Doubling the wait gives 1 bit; one more letter in the password gives 4.7. Waiting long is not worth it.
 
-Durante a derivação o app mostra "Unlocking..." e não responde: o HOME só sai quando ela termina.
+During the derivation the app shows "Unlocking..." and does not respond: HOME only exits when it finishes.
 
-**Se a medição der menos de ~3.000 por segundo**, reabrir a decisão: compilar só o `sha1.o` com `-O2` (o autoteste da RFC ao abrir cobre o cálculo dos códigos) ou subir o clock para 333 MHz durante a derivação. Nenhum dos dois entra agora: mexem no que está testado em troca de 1 a 2 bits.
+**If the measurement gives less than ~3,000 per second**, reopen the decision: compile only `sha1.o` with `-O2` (the RFC self-test at start covers the code computation) or raise the clock to 333 MHz during the derivation. Neither goes in now: they touch what is tested in exchange for 1 to 2 bits.
 
-## 6. Comportamento no app
+## 6. Behaviour in the app
 
-**Ordem de leitura.**
-1. Existe `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`? O app usa só ele. O texto puro é ignorado, mesmo que exista e mesmo que o `.ENC` esteja inválido, a senha esteja errada ou o teclado seja cancelado. Não há volta automática para o texto puro. (Exceção conhecida, da revisão de segurança da v0.5.0: se o `.ENC` existe mas **não abre** no cartão, por exemplo sendo uma pasta ou com erro de leitura, `enc_load` devolve nada e o app o trata como inexistente e lê o texto puro. Não expõe nada que o texto puro já não exponha; a tela dirá "No keys found" se ele não existir.)
-2. Não existe: lê `OTPAUTH_KEYS` exatamente como hoje, sem teclado e sem nada novo na tela.
+**Reading order.**
+1. Does `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC` exist? The app uses only that file. The plain text is ignored, even if it exists and even if the `.ENC` is invalid, the password is wrong or the keyboard is cancelled. There is no automatic fallback to the plain text. (Known exception, from the security review of v0.5.0: if the `.ENC` exists but **does not open** on the memory stick, for example because it is a folder or there is a read error, `enc_load` returns nothing and the app treats it as missing and reads the plain text. This exposes nothing that the plain text does not already expose; the screen will say "No keys found" if there is none.)
+2. It does not exist: read `OTPAUTH_KEYS` exactly as today, with no keyboard and nothing new on screen.
 
-**Fluxo com `.ENC`.**
+**Flow with `.ENC`.**
 
-| Situação | Tela (textos em inglês, como o resto do app) |
+| Situation | Screen (texts in English, like the rest of the app) |
 |---|---|
-| `.ENC` com estrutura inválida | `Not a valid encrypted key file:` e o caminho do arquivo. O teclado não abre. |
-| Ao abrir | Teclado do sistema, com a descrição `TOTP4PSP password`. |
-| Teclado confirmado | `Unlocking...` durante a derivação. |
-| MAC confere | A lista de sempre. O rodapé ganha `ENC` ao lado da versão, para saber de onde vieram as contas. |
-| MAC não confere | Tela travada: `Locked`, em âmbar `Wrong password or damaged file`, a linha de custo (`10000 iterations, 2.31 s`) e `Press X or O to try again` (os dois botões servem, porque o de confirmar muda com a região do aparelho). |
-| Teclado cancelado ou vazio | Tela travada: `Locked` e `Press X or O to enter the password`. |
-| O teclado não inicia | Tela travada com `Keyboard failed: 0x…` e o código devolvido. |
+| `.ENC` with an invalid structure | `Not a valid encrypted key file:` and the file path. The keyboard does not open. |
+| On opening | System keyboard, with the description `TOTP4PSP password`. |
+| Keyboard confirmed | `Unlocking...` during the derivation. |
+| MAC matches | The usual list. The footer gets `ENC` next to the version, to show where the accounts came from. |
+| MAC does not match | Locked screen: `Locked`, in amber `Wrong password or damaged file`, the cost line (`10000 iterations, 2.31 s`) and `Press X or O to try again` (both buttons work, because the confirm button changes with the device's region). |
+| Keyboard cancelled or empty | Locked screen: `Locked` and `Press X or O to enter the password`. |
+| The keyboard does not start | Locked screen with `Keyboard failed: 0x…` and the code returned. |
 
-**Novas tentativas:** sem limite e sem apagar nada. O app não grava no cartão, e quem ataca usa o arquivo copiado num computador, onde contador nenhum vale. Cada tentativa custa o tempo da derivação.
+**New attempts:** no limit and nothing is erased. The app does not write to the memory stick, and an attacker uses the copied file on a computer, where no counter applies. Each attempt costs the derivation time.
 
-**A senha** é pedida toda vez que o app abre e não é guardada em lugar nenhum. O HOME sai do app em qualquer tela (durante a derivação, só ao fim dela).
+**The password** is asked for every time the app opens and is not stored anywhere. HOME leaves the app from any screen (during the derivation, only once it ends).
 
-**O que não muda:**
-- Nenhuma escrita no cartão. O `.ENC` é aberto só para leitura.
-- Formato do `OTPAUTH_KEYS`: intacto. O texto dentro do `.ENC` é um `OTPAUTH_KEYS` byte a byte e passa pelo mesmo leitor de linhas.
-- Sem `.ENC`, o caminho do texto puro é o de hoje.
-- Cálculo dos códigos, autoteste da RFC, fuso no cabeçalho, código seguinte, contagem de linhas ignoradas.
-- O v0.0.1 e as versões 0.1.0 a 0.3.0 no cartão: abrem um nome de arquivo fixo e não enxergam o `.ENC`.
+**What does not change:**
+- No writing to the memory stick. The `.ENC` is opened read-only.
+- The `OTPAUTH_KEYS` format: intact. The text inside the `.ENC` is an `OTPAUTH_KEYS` byte for byte and goes through the same line reader.
+- Without `.ENC`, the plain-text path is today's.
+- Code computation, RFC self-test, time zone in the header, next code, count of skipped lines.
+- v0.0.1 and versions 0.1.0 to 0.3.0 on the memory stick: they open a fixed file name and do not see the `.ENC`.
 
-**Onde fica o código.** Em `totp.c` (compila também no Mac): PBKDF2, derivação das chaves, fluxo, MAC, comparação em tempo constante, conferência da estrutura e a leitura das linhas a partir de um buffer. Para não tocar no leitor que funciona, `readOTPFile` vira uma casca sobre uma função que recebe um `FILE *`, e o texto decifrado entra por `fmemopen` (existe no `stdio.h` e na `libc.a` do PSPDEV instalado, e no macOS). Em `main.c`: ler o arquivo para a memória, o diálogo do teclado, a conversão do texto, as telas e as mensagens.
+**Where the code goes.** In `totp.c` (also builds on the Mac): PBKDF2, key derivation, stream, MAC, constant-time comparison, structure check and reading lines from a buffer. So as not to touch the reader that works, `readOTPFile` becomes a shell over a function that takes a `FILE *`, and the decrypted text goes in through `fmemopen` (it is in `stdio.h` and in `libc.a` of the installed PSPDEV, and on macOS). In `main.c`: reading the file into memory, the keyboard dialog, converting the text, the screens and the messages.
 
-## 7. Ferramenta do Mac
+## 7. Mac tool
 
-`tools/otpauth_enc.py`, ao lado do `tools/gen_digits.swift`. Python 3, só a biblioteca padrão (`hashlib`, `hmac`, `secrets`, `getpass`, `argparse`, `os`).
+`tools/otpauth_enc.py`, next to `tools/gen_digits.swift`. Python 3, standard library only (`hashlib`, `hmac`, `secrets`, `getpass`, `argparse`, `os`).
 
 ```
-python3 tools/otpauth_enc.py encrypt ENTRADA SAIDA [--iterations N]
-python3 tools/otpauth_enc.py verify  ARQUIVO.ENC
-python3 tools/otpauth_enc.py decrypt ARQUIVO.ENC SAIDA
+python3 tools/otpauth_enc.py encrypt INPUT OUTPUT [--iterations N]
+python3 tools/otpauth_enc.py verify  FILE.ENC
+python3 tools/otpauth_enc.py decrypt FILE.ENC OUTPUT
 ```
 
-- **A senha** só entra por `getpass` (sem eco; duas vezes no `encrypt`). Nunca por argumento nem por variável de ambiente, que ficam no histórico do shell e na lista de processos.
-- **A saída no terminal nunca tem segredo:** `encrypt` e `verify` imprimem só o número de linhas, as iterações, o tamanho e o SHA-256 do `.ENC`. `decrypt` grava num arquivo com permissão 600 e não imprime conteúdo. Não existe decifrar para a saída padrão.
-- **Fora do repositório, por construção:** a ferramenta recusa `ENTRADA`, `SAIDA` ou `ARQUIVO.ENC` dentro do diretório do projeto. O uso normal é direto no cartão montado:
+- **The password** only goes in through `getpass` (no echo; twice for `encrypt`). Never as an argument or an environment variable, which end up in the shell history and the process list.
+- **Terminal output never contains a secret:** `encrypt` and `verify` print only the number of lines, the iterations, the size and the SHA-256 of the `.ENC`. `decrypt` writes to a file with mode 600 and prints no content. There is no decrypting to standard output.
+- **Outside the repository, by construction:** the tool refuses `INPUT`, `OUTPUT` or `FILE.ENC` inside the project directory. Normal use is directly on the mounted memory stick:
 
   ```
-  python3 /caminho/do/totp4psp/tools/otpauth_enc.py encrypt /Volumes/CARTAO/PSP/COMMON/OTPAUTH_KEYS /Volumes/CARTAO/PSP/COMMON/OTPAUTH_KEYS.ENC
+  python3 /path/to/totp4psp/tools/otpauth_enc.py encrypt /Volumes/CARD/PSP/COMMON/OTPAUTH_KEYS /Volumes/CARD/PSP/COMMON/OTPAUTH_KEYS.ENC
   ```
 
-  (`CARTAO` é o nome do volume do cartão.) O segredo real não passa pelo diretório do projeto nem pelo terminal, e quem roda é o Victor.
-- **Recusas no `encrypt`:** senha com menos de 12 ou mais de 64 caracteres, senha fora do ASCII imprimível, entrada maior que 65.536 bytes, saída que já existe (a menos de `--force`).
-- **Gravação:** num arquivo temporário na mesma pasta e depois renomeado, para não deixar um `.ENC` pela metade.
-- **Para acrescentar uma conta depois:** `decrypt` para uma pasta temporária no disco interno do Mac (cifrado pelo FileVault), editar, `encrypt` de volta para o cartão, apagar o temporário. O script que hoje acrescenta contas ao arquivo fica fora deste repositório e ganha esse passo em outra sessão.
+  (`CARD` is the memory stick's volume name.) The real secret goes through neither the project directory nor the terminal, and Victor is the one who runs it.
+- **Refusals in `encrypt`:** a password under 12 or over 64 characters, a password outside printable ASCII, input larger than 65,536 bytes, an output that already exists (unless `--force`).
+- **Writing:** to a temporary file in the same folder, then renamed, so as not to leave a half-written `.ENC`.
+- **To add an account later:** `decrypt` to a temporary folder on the Mac's internal disk (encrypted by FileVault), edit, `encrypt` back onto the memory stick, delete the temporary file. The script that currently adds accounts to the file lives outside this repository and gets that step separately.
 
-Os testes importam as funções do módulo (com sal fixo, só lá); a linha de comando não tem como fixar o sal.
+The tests import the module's functions (with a fixed salt, only there); the command line has no way to fix the salt.
 
-## 8. Plano de testes
+## 8. Test plan
 
-### No Mac, em `python3 test/run.py` (grupo novo "Encrypted file", com ASan/UBSan)
+### On the Mac, in `python3 test/run.py` (new group "Encrypted file", with ASan/UBSan)
 
-Só a semente pública da RFC 6238. O `test/host.c` ganha dois modos: derivar (`--pbkdf2`, entradas em hexadecimal) e abrir um `.ENC` (`--enc`).
+Public RFC 6238 seed only. `test/host.c` gets two modes: derive (`--pbkdf2`, inputs in hexadecimal) and open a `.ENC` (`--enc`).
 
-- **PBKDF2, vetores da RFC 6070:** 1, 2 e 4.096 iterações com 20 bytes; o de senha e sal com byte zero no meio; o de 25 bytes (confere os 20 primeiros, já que o app só gera um bloco). O de 16.777.216 iterações fica de fora pelo tempo. Mais alguns casos sorteados contra `hashlib.pbkdf2_hmac`, incluindo senha com mais de 64 bytes.
-- **Ida e volta:** a ferramenta cifra um arquivo de exemplo (a semente da RFC com vários nomes, uma conta não suportada, linhas inválidas, CRLF); o app em C abre e imprime os mesmos nomes e códigos do caminho de texto puro. A ferramenta decifra e devolve os bytes originais.
-- **Resposta conhecida:** um `.ENC` com senha, sal e iterações fixos tem SHA-256 fixo no teste. Pega mudança acidental de formato feita igual nos dois lados.
-- **Senha errada:** resultado "MAC errado", nenhum nome ou código impresso.
-- **Arquivo truncado:** todos os tamanhos de 0 até o tamanho inteiro menos 1. Abaixo de 48: "arquivo inválido"; acima: "MAC errado". Nunca "ok", nunca estouro de memória.
-- **Um bit trocado em cada byte do arquivo**, campo por campo: assinatura e versão dão "arquivo inválido"; iterações dá "MAC errado" ou "arquivo inválido" (acima do teto), sem derivar um número enorme; sal, texto cifrado e MAC dão "MAC errado".
-- **Bytes a mais no fim, arquivo vazio, texto puro de tamanho zero, arquivo acima do limite.**
-- **Ferramenta:** recusa senha curta, senha fora do ASCII e caminho dentro do repositório; o `decrypt` não imprime nada na saída padrão; duas cifragens do mesmo arquivo com a mesma senha dão arquivos diferentes (sal novo).
-- **Sem `.ENC`:** os grupos que já existem continuam passando sem mudança, que é a prova de que o caminho do texto puro não mudou.
-- O modo `--expect v0.0.1` espera falha em todo o grupo novo, como já faz com o autoteste e o fuso.
+- **PBKDF2, RFC 6070 vectors:** 1, 2 and 4,096 iterations with 20 bytes; the one with a zero byte in the middle of password and salt; the 25-byte one (checks the first 20, since the app only produces one block). The 16,777,216-iteration one is left out for time. A few more random cases against `hashlib.pbkdf2_hmac`, including a password over 64 bytes.
+- **Round trip:** the tool encrypts a sample file (the RFC seed with several names, an unsupported account, invalid lines, CRLF); the C app opens it and prints the same names and codes as the plain-text path. The tool decrypts and gives back the original bytes.
+- **Known answer:** a `.ENC` with fixed password, salt and iterations has a fixed SHA-256 in the test. Catches an accidental format change made the same way on both sides.
+- **Wrong password:** result "wrong MAC", no name or code printed.
+- **Truncated file:** every size from 0 to the full size minus 1. Below 48: "invalid file"; above: "wrong MAC". Never "ok", never a memory overrun.
+- **One bit flipped in each byte of the file**, field by field: signature and version give "invalid file"; iterations gives "wrong MAC" or "invalid file" (above the ceiling), without deriving a huge number; salt, ciphertext and MAC give "wrong MAC".
+- **Extra bytes at the end, empty file, zero-length plain text, file over the limit.**
+- **Tool:** refuses a short password, a password outside ASCII and a path inside the repository; `decrypt` prints nothing to standard output; two encryptions of the same file with the same password give different files (new salt).
+- **Without `.ENC`:** the existing groups keep passing unchanged, which is the proof that the plain-text path has not changed.
+- The `--expect v0.0.1` mode expects failure in the whole new group, as it already does with the self-test and the time zone.
 
-### Prévia no PPSSPP (`sh test/preview.sh`)
+### Preview in PPSSPP (`sh test/preview.sh`)
 
-`ENC=1 sh test/preview.sh`. Telas: travada com senha errada, "Unlocking...", lista destravada com `ENC` no rodapé. A senha vem fixa pela compilação de prévia.
+`ENC=1 sh test/preview.sh`. Screens: locked with a wrong password, "Unlocking...", unlocked list with `ENC` in the footer. The password is fixed by the preview build.
 
-### Só no PSP
+### On the PSP only
 
-- O teclado abre, aceita e cancela; convive com o laço de `sceGu` e com o intraFont (a lista depois do teclado tem que sair igual à de hoje).
-- A memória reservada basta para o teclado (`PSP_HEAP_THRESHOLD_SIZE_KB`).
-- O texto devolvido bate com o digitado: minúsculas, maiúsculas, dígitos, símbolos, espaço.
-- O tempo da derivação (seção 5).
-- X/O de confirmação conforme a região do aparelho; HOME com o teclado aberto e durante a derivação.
-- Os códigos do `.ENC` batem com os da versão em texto puro e com o autenticador do celular.
-- Leitura do `.ENC` no cartão de verdade.
+- The keyboard opens, accepts and cancels; it coexists with the `sceGu` loop and with intraFont (the list after the keyboard must come out the same as today).
+- The reserved memory is enough for the keyboard (`PSP_HEAP_THRESHOLD_SIZE_KB`).
+- The text returned matches what was typed: lowercase, uppercase, digits, symbols, space.
+- The derivation time (section 5).
+- X/O confirmation according to the device's region; HOME with the keyboard open and during the derivation.
+- The codes from the `.ENC` match those of the plain-text version and the phone authenticator.
+- Reading the `.ENC` from a real memory stick.
 
-O roteiro passo a passo desse teste vai junto com o EBOOT candidato.
+The step-by-step script for that test comes with the candidate EBOOT.
 
-## 9. Migração no cartão
+## 9. Migration on the memory stick
 
-Tudo no cartão é feito pelo Victor. Datas e versões são decisão dele.
+Everything on the memory stick is done by Victor. Dates and versions are his decision.
 
-**Fase A: agora, com o v0.0.1 ainda no cartão.** O texto puro fica onde está; nesta fase a cifragem ainda não protege nada, serve para testar.
-1. Instalar o EBOOT candidato numa pasta nova (por exemplo `PSP/GAME/CAT_UTIL/TOTP4PSP_V5`). Nenhuma outra pasta muda.
-2. Gerar a senha no gerenciador de senhas (seção 4) e guardá-la lá.
-3. No Mac, com o cartão montado: `encrypt` do `OTPAUTH_KEYS` do cartão para `OTPAUTH_KEYS.ENC` na mesma pasta, com 10.000 iterações. Anotar o SHA-256 impresso.
-4. No PSP: medir o tempo com uma senha errada (seção 5). De volta ao Mac, cifrar de novo com o valor final (`--force`).
-5. Usar a versão nova por alguns dias. Conferir os códigos com a versão em texto puro e com o autenticador do celular.
+**Phase A: now, with v0.0.1 still on the memory stick.** The plain text stays where it is; in this phase the encryption protects nothing yet, it is for testing.
+1. Install the candidate EBOOT in a new folder (for example `PSP/GAME/CAT_UTIL/TOTP4PSP_V5`). No other folder changes.
+2. Generate the password in the password manager (section 4) and keep it there.
+3. On the Mac, with the memory stick mounted: `encrypt` the memory stick's `OTPAUTH_KEYS` to `OTPAUTH_KEYS.ENC` in the same folder, with 10,000 iterations. Note the SHA-256 printed.
+4. On the PSP: measure the time with a wrong password (section 5). Back on the Mac, encrypt again with the final value (`--force`).
+5. Use the new version for a few days. Check the codes against the plain-text version and the phone authenticator.
 
-O v0.0.1 e as outras versões não notam o arquivo novo.
+v0.0.1 and the other versions do not notice the new file.
 
-**Fase B: por volta de 10/12/2026, quando o v0.0.1 sair.**
+**Phase B: around 2026-12-10, when v0.0.1 goes.**
 
-6. Remover a pasta do v0.0.1. As versões 0.1.0 a 0.3.0 também só leem texto puro; sem ele mostram "No keys found", sem desligar. Ficam ou saem, à escolha.
-7. Confirmar que a versão nova abre o `.ENC` e que o autenticador do celular tem todas as contas.
+6. Remove the v0.0.1 folder. Versions 0.1.0 to 0.3.0 also read only plain text; without it they show "No keys found", without powering off. They can stay or go.
+7. Confirm that the new version opens the `.ENC` and that the phone authenticator has every account.
 
-**Fase C: eliminar o texto puro de verdade.** Apagar um arquivo em FAT só libera a entrada do diretório e os blocos; os dados continuam lá até serem sobrescritos, e versões antigas do arquivo (de cada vez que ele foi regravado) podem estar em outros blocos livres.
+**Phase C: really get rid of the plain text.** Deleting a file on FAT only frees the directory entry and the blocks; the data stays there until it is overwritten, and old versions of the file (from each time it was rewritten) may be in other free blocks.
 
-Caminho completo (recomendado; de quebra refaz o sistema de arquivos do cartão):
+Full way (recommended; it also rebuilds the memory stick's file system):
 
-8. Copiar o cartão inteiro para o Mac e conferir a cópia.
-9. Na cópia do Mac, apagar o `OTPAUTH_KEYS` em texto puro (o `.ENC` fica).
-10. Sobrescrever o cartão inteiro com zeros (`diskutil zeroDisk` no dispositivo do cartão, conferindo duas vezes qual é o disco).
-11. Formatar o cartão no próprio PSP.
-12. Copiar tudo de volta. Abrir o app e conferir.
+8. Copy the whole memory stick to the Mac and check the copy.
+9. In the Mac copy, delete the plain-text `OTPAUTH_KEYS` (the `.ENC` stays).
+10. Overwrite the whole memory stick with zeros (`diskutil zeroDisk` on the memory stick's device, checking twice which disk it is).
+11. Format the memory stick on the PSP itself.
+12. Copy everything back. Open the app and check.
 
-Caminho rápido (sem formatar):
+Quick way (without formatting):
 
-8. Sobrescrever o conteúdo do `OTPAUTH_KEYS` no lugar com bytes quaisquer do mesmo tamanho, e só então apagar.
-9. Encher o espaço livre com arquivos de zeros até o cartão lotar (no máximo 4 GB cada, limite do FAT32) e apagá-los. Isso cobre os blocos livres onde estiveram versões antigas.
+8. Overwrite the content of `OTPAUTH_KEYS` in place with arbitrary bytes of the same size, and only then delete it.
+9. Fill the free space with files of zeros until the memory stick is full (at most 4 GB each, the FAT32 limit) and delete them. This covers the free blocks where old versions were.
 
-Em qualquer dos dois:
+In either case:
 
-13. **Cópias de segurança:** toda cópia antiga do cartão no Mac (e o que o Time Machine guardou dela) tem o texto puro. Apagar ou refazer.
-14. **Limite honesto:** a memória flash remaneja blocos por conta própria; um bloco substituído pode guardar dados antigos fora do alcance de qualquer sobrescrita. Recuperar isso exige tirar o chip. Se o cartão já passou por mãos alheias com o texto puro dentro, o que resolve é trocar os segredos nos serviços.
+13. **Backups:** every old copy of the memory stick on the Mac (and whatever Time Machine kept of it) has the plain text. Delete or redo them.
+14. **Honest limit:** flash memory remaps blocks on its own; a replaced block may keep old data out of reach of any overwrite. Recovering that requires removing the chip. If the memory stick has already been in other hands with the plain text on it, what fixes it is changing the secrets at the services.
 
-Depois da fase C, o cartão só tem o `.ENC`. Para voltar atrás em qualquer momento antes dela, basta apagar o `.ENC`: o app volta ao texto puro.
+After phase C, the memory stick has only the `.ENC`. To go back at any time before it, just delete the `.ENC`: the app goes back to the plain text.
 
-## 10. Arquivos e estimativa
+## 10. Files and estimate
 
-| Arquivo | Mudança | Linhas |
+| File | Change | Lines |
 |---|---|---|
-| `totp.c` | PBKDF2 com estados guardados, chaves, fluxo, MAC, comparação, conferência da estrutura, limpeza de memória, `readOTPFile` sobre `FILE *` | +185 |
-| `totp.h` | Protótipos e constantes do formato | +25 |
-| `main.c` | Leitura do `.ENC`, teclado no laço, conversão do texto, telas travada/destravando/erro, `ENC` no rodapé, limiar do heap, senha fixa na prévia, estado do `sceGu` reposto depois do teclado | +240 |
-| `tools/otpauth_enc.py` | Novo: `encrypt`, `verify`, `decrypt` | 142 |
-| `test/host.c` | Modos `--pbkdf2` e `--enc` | +34 |
-| `test/run.py` | Grupos "Encrypted key file" e "Mac tool" | +154 |
-| `test/preview.sh` | Gerar o `.ENC` da prévia (`ENC=1`) | +15 |
-| `README.md` | Seção de uso (em inglês, como o resto) | +19 |
-| `Makefile` | Nada: `-lpsputility` já está ligado | 0 |
+| `totp.c` | PBKDF2 with saved states, keys, stream, MAC, comparison, structure check, memory wiping, `readOTPFile` over `FILE *` | +185 |
+| `totp.h` | Prototypes and format constants | +25 |
+| `main.c` | Reading the `.ENC`, keyboard in the loop, text conversion, locked/unlocking/error screens, `ENC` in the footer, heap threshold, fixed password in the preview, `sceGu` state restored after the keyboard | +240 |
+| `tools/otpauth_enc.py` | New: `encrypt`, `verify`, `decrypt` | 142 |
+| `test/host.c` | `--pbkdf2` and `--enc` modes | +34 |
+| `test/run.py` | "Encrypted key file" and "Mac tool" groups | +154 |
+| `test/preview.sh` | Make the preview's `.ENC` (`ENC=1`) | +15 |
+| `README.md` | Usage section (in English, like the rest) | +19 |
+| `Makefile` | Nothing: `-lpsputility` is already linked | 0 |
 
-Total implementado: cerca de 810 linhas em 8 arquivos (o desenho estimava 550 e as propostas, 350). A diferença está nos comentários, nas telas, no estado do `sceGu` reposto e nos testes de adulteração e da ferramenta.
+Total implemented: about 810 lines in 8 files (the design estimated 550 and the proposals, 350). The difference is in the comments, the screens, the restored `sceGu` state and the tampering and tool tests.
 
-O ramo foi posto sobre o `main` da v0.3.1 antes da implementação e, depois, sobre o da v0.3.2 (um conflito em `main.c`, nas variáveis do anel).
+The branch was put on top of v0.3.1's `main` before the implementation and, later, on top of v0.3.2's (one conflict in `main.c`, in the ring variables).
 
-## Decisões para o Victor
+## Decisions for Victor
 
-1. Cripto: HMAC-SHA1 com as três mudanças da seção 3 (um bloco de PBKDF2 e chaves por rótulo; sem nonce separado; PBKDF2 com estados guardados), em vez de Monocypher.
-2. Senha: só ASCII; piso de 12 caracteres na ferramenta; recomendação de 14 minúsculas sorteadas.
-3. Tempo de espera ao destravar: 2 s.
-4. Com `.ENC` presente, o texto puro é ignorado, sem volta automática; tentativas sem limite.
-5. Reservar 4 MB de memória para o teclado (`PSP_HEAP_THRESHOLD_SIZE_KB`), a confirmar no aparelho.
-6. Ferramenta em `tools/otpauth_enc.py`, recusando caminhos dentro do repositório.
-7. Caminho de limpeza do cartão (completo ou rápido) na fase C.
+1. Cryptography: HMAC-SHA1 with the three changes in section 3 (a single PBKDF2 block and keys by label; no separate nonce; PBKDF2 with saved states), instead of Monocypher.
+2. Password: ASCII only; a 12-character floor in the tool; recommendation of 14 random lowercase letters.
+3. Unlock wait: 2 s.
+4. With `.ENC` present, the plain text is ignored, with no automatic fallback; unlimited attempts.
+5. Reserve 4 MB of memory for the keyboard (`PSP_HEAP_THRESHOLD_SIZE_KB`), to be confirmed on the device.
+6. Tool in `tools/otpauth_enc.py`, refusing paths inside the repository.
+7. Memory stick cleaning path (full or quick) in phase C.
 
-## 11. v0.4.1 (29/11/2026)
+## 11. v0.4.1 (2026-11-29)
 
-Mudanças depois do lançamento da v0.4.0, testadas pelo Victor no PSP-3000 em 29/11/2026.
+Changes after the release of v0.4.0, tested by Victor on the PSP-3000 on 2026-11-29.
 
-- **Travar de novo.** Com as contas destravadas, o triângulo trava, e a suspensão do PSP também. As contas são apagadas da memória (`totp_free` zera os segredos e, desde a v0.5.1, os nomes antes de liberar; o que sobra está na seção 12) e a senha é pedida de novo. A suspensão é percebida de dois jeitos independentes: o callback de energia do sistema (`scePowerRegisterCallback`, eventos de suspender e de voltar) e um salto de mais de 3 s no relógio entre dois quadros. O arquivo cifrado fica na memória como foi lido e a cada destravamento se decifra uma cópia, então o cartão não é lido de novo. Isto fecha o caso "PSP em suspensão com o app aberto" da seção 1; o PSP ligado, com o app aberto e destravado, continua fora.
-- **Aviso de texto puro.** Enquanto `OTPAUTH_KEYS` existir ao lado do `.ENC`, o rodapé mostra "plain key file present" em âmbar: a proteção só existe depois da fase C da seção 9.
-- **Derivação mais rápida.** Só o SHA-1 (`sha1.o`, `hmac_sha1.o`) passou a ser compilado com `-O2 -fno-strict-aliasing`; o resto continua em `-O0`. A derivação roda no clock máximo (`scePowerSetClockFrequency(333, 333, 166)`) e o clock anterior volta depois. O autoteste da RFC 6238 ao abrir cobre o SHA-1 otimizado. **Medido: 12.000 iterações em 0,53 s a 334 MHz**, cerca de 22.600 por segundo, 3,6 vezes a v0.4.0 (6.300 por segundo). Para 1,9 s a conta dá 43.019; **padrão novo da ferramenta: 43.000**. A tela de senha errada mostra o clock junto do tempo. A v0.4.0 abre um arquivo de 43.000 iterações em cerca de 7 s; o teto de 200.000 leva cerca de 9 s na v0.4.1.
-- **`otpauth_enc.py add`.** Acrescenta uma linha `otpauth://totp/` a um `.ENC` sem gravar texto puro no disco: decifra na memória, pede a linha sem eco, recusa linha repetida ou que o PSP não leria, e grava com sal novo, mesma senha e mesmo número de iterações. Substitui, para acrescentar, o caminho `decrypt`, editar, `encrypt` da seção 7.
+- **Lock again.** With the accounts unlocked, Triangle locks them, and so does the PSP's sleep. The accounts are wiped from memory (`totp_free` zeroes the secrets and, since v0.5.1, the names before freeing them; what is left is in section 12) and the password is asked for again. Sleep is detected in two independent ways: the system power callback (`scePowerRegisterCallback`, suspend and resume events) and a jump of more than 3 s in the clock between two frames. The encrypted file stays in memory as it was read, and each unlock decrypts a copy, so the memory stick is not read again. This closes the "PSP asleep with the app open" case from section 1; the PSP on, with the app open and unlocked, is still out.
+- **Plain-text warning.** While `OTPAUTH_KEYS` exists next to the `.ENC`, the footer shows "plain key file present" in amber: the protection only exists after phase C of section 9.
+- **Faster derivation.** Only SHA-1 (`sha1.o`, `hmac_sha1.o`) is now compiled with `-O2 -fno-strict-aliasing`; the rest stays at `-O0`. The derivation runs at the top clock (`scePowerSetClockFrequency(333, 333, 166)`) and the previous clock comes back afterwards. The RFC 6238 self-test at start covers the optimised SHA-1. **Measured: 12,000 iterations in 0.53 s at 334 MHz**, about 22,600 per second, 3.6 times v0.4.0 (6,300 per second). For 1.9 s that gives 43,019; **new tool default: 43,000**. The wrong-password screen shows the clock along with the time. v0.4.0 opens a 43,000-iteration file in about 7 s; the 200,000 ceiling takes about 9 s on v0.4.1.
+- **`otpauth_enc.py add`.** Adds an `otpauth://totp/` line to a `.ENC` without writing plain text to disk: decrypts in memory, asks for the line without echo, refuses a duplicate line or one the PSP would not read, and writes with a new salt, the same password and the same number of iterations. For adding, it replaces the `decrypt`, edit, `encrypt` path of section 7.
 
-## 12. v0.5.1: memória limpa depois de travar (29/11/2026)
+## 12. v0.5.1: memory wiped after locking (2026-11-29)
 
-A v0.4.1 apagava a lista de contas ao travar (`totp_free`), mas o cálculo de cada código deixava restos do segredo na pilha. A v0.5.1 fecha o que o programa alcança:
+v0.4.1 wiped the list of accounts when locking (`totp_free`), but computing each code left remnants of the secret on the stack. v0.5.1 closes what the program can reach:
 
-- O HMAC-SHA1 do código TOTP passou a usar o `hmacKey`/`hmacRun` deste arquivo (os mesmos do PBKDF2), que zeram os blocos de chave que fazem. O `hmac_sha1.c` do submódulo, que não zerava o `buf` com o segredo, saiu do build; do submódulo fica só o `sha1.c`, cujo `SHA1_Final` zera o próprio contexto.
-- `sha2.c`: o HMAC zera `k`, `pad` e `inner`; o SHA-256 e o SHA-512 zeram a tabela de palavras `w`, as variáveis de trabalho e o estado `h`.
-- `readOTPStream` zera o `buffer[2048]` da última linha lida, que tem o segredo em Base32.
-- `calcToken` zera a saída do HMAC.
+- The HMAC-SHA1 of the TOTP code now uses this file's `hmacKey`/`hmacRun` (the same as PBKDF2's), which zero the key blocks they make. The submodule's `hmac_sha1.c`, which did not zero the `buf` holding the secret, left the build; of the submodule only `sha1.c` remains, whose `SHA1_Final` zeroes its own context.
+- `sha2.c`: the HMAC zeroes `k`, `pad` and `inner`; SHA-256 and SHA-512 zero the word table `w`, the working variables and the state `h`.
+- `readOTPStream` zeroes the `buffer[2048]` of the last line read, which holds the secret in Base32.
+- `calcToken` zeroes the HMAC output.
 
-O que continua fora do alcance do programa: cópias que as bibliotecas do PSP guardam (teclado do sistema, `stdio`), e o resto de pilha de funções do sistema. Resto de pilha não se prova no Mac; vale a leitura, e a revisão de segurança independente (sessão `totp4psp-revisao`) olha isso.
+What stays out of the program's reach: copies that the PSP's libraries keep (system keyboard, `stdio`), and leftover stack from system functions. Leftover stack cannot be proven on the Mac; reading the code is what counts, and the independent security review looks at it.
 
-Também mudou o código do cálculo: `calcToken` e `mod_hotp` deixaram de ser públicos (só `totp_at`, que confere `totp_supported`, está em `totp.h`), e `parseByte` só aceita número inteiro (`digits=8x` deixou de valer 8).
+The code computation changed too: `calcToken` and `mod_hotp` are no longer public (only `totp_at`, which checks `totp_supported`, is in `totp.h`), and `parseByte` only accepts a whole number (`digits=8x` no longer counts as 8).
 
-### O que a revisão de segurança independente achou (29/11/2026) e o que a v0.5.1 fez
+### What the independent security review found (2026-11-29) and what v0.5.1 did
 
-Uma sessão que não escreveu o código leu a v0.5.0 (nota `totp4psp-revisao-seguranca.md`, 11 achados confirmados e 4 suspeitas). A construção criptográfica passou: PBKDF2, chaves por rótulo, fluxo em contador, MAC antes de decifrar, comparação em tempo constante e a máquina de estados da trava (nenhum caminho mostra contas do `.ENC` sem senha). O que a revisão derrubou foram afirmações exageradas, e a v0.5.1 corrige as que o código alcança:
+A review by someone who had not written the code read v0.5.0 (11 confirmed findings and 4 suspicions). The cryptographic construction passed: PBKDF2, keys by label, counter-mode stream, MAC before decrypting, constant-time comparison and the lock state machine (no path shows accounts from the `.ENC` without the password). What the review knocked down were overstated claims, and v0.5.1 fixes those the code can reach:
 
-- **Texto decifrado no heap liberado** (achado 2): o `fmemopen` da newlib copia o texto para um buffer de 1 KB do heap que o `fclose` libera sem zerar. `readOTPText` agora desliga o buffer (`setvbuf(_IONBF)`). Pelo ELF e pelo código da biblioteca; não medido num PSP.
-- **Nomes, rótulo e códigos** (achado 4): `totp_free` zera nome, emissor e algoritmo, e o app zera `label`, `nextCode` e `codes` ao travar.
-- **Pilha** (S1 e S3): `totp_wipe_stack()` zera 4 KB abaixo do chamador depois da derivação, ao travar e ao sair pelo HOME; é mais fundo que qualquer cadeia de cálculo (a maior, SHA-512, usa cerca de 1,7 KB). O app também chama `totp_free` ao sair.
-- **Senha parcial** (achado 7): `oskText` zera o buffer quando a senha tem caractere que nenhuma senha tem.
-- **Arquivo plantado** (achados 3 e 5): nome ou emissor com mais de 128 bytes (`TOTP_NAME_MAX`) faz a linha ser pulada e contada, porque o desenho escreve 96 bytes por caractere numa lista de 1 MB fixos; byte que não é UTF-8 bem formado vira `?`, porque o intraFont lê além do fim com uma sequência cortada. Os dois ficam na parte que os testes do host não compilam; as regras estão em `totp.c` e são testadas.
-- **Ferramenta** (achados 8, 9 e 10): temporário de nome aleatório criado só para o dono (`mkstemp`) e `fsync` antes do `os.replace`; recusa de pastas por identidade (`samefile`) em todos os níveis, não por nome; `add` lê a linha como o PSP lê (primeiro `?`, última `secret=`, ao menos 2 caracteres, nomes até 128 bytes).
-- **README** (achado 1): o caminho "Quick" mandava apagar e encher o cartão, mas o Finder move o arquivo apagado para `.Trashes` no próprio cartão; o texto agora manda apagar de verdade e lembra que o aviso do rodapé só vê o nome `OTPAUTH_KEYS`.
+- **Decrypted text in freed heap** (finding 2): newlib's `fmemopen` copies the text into a 1 KB heap buffer that `fclose` frees without zeroing. `readOTPText` now turns the buffer off (`setvbuf(_IONBF)`). From the ELF and the library code; not measured on a PSP.
+- **Names, label and codes** (finding 4): `totp_free` zeroes the name, issuer and algorithm, and the app zeroes `label`, `nextCode` and `codes` when locking.
+- **Stack** (S1 and S3): `totp_wipe_stack()` zeroes 4 KB below the caller after the derivation, when locking and when leaving with HOME; that is deeper than any computation chain (the largest, SHA-512, uses about 1.7 KB). The app also calls `totp_free` when leaving.
+- **Partial password** (finding 7): `oskText` zeroes the buffer when the password has a character no password has.
+- **Planted file** (findings 3 and 5): a name or issuer over 128 bytes (`TOTP_NAME_MAX`) makes the line be skipped and counted, because the drawing writes 96 bytes per character into a fixed 1 MB list; a byte that is not well-formed UTF-8 becomes `?`, because intraFont reads past the end on a cut-off sequence. Both are in the part the host tests do not compile; the rules are in `totp.c` and are tested.
+- **Tool** (findings 8, 9 and 10): temporary file with a random name created for the owner only (`mkstemp`) and `fsync` before `os.replace`; folders refused by identity (`samefile`) at every level, not by name; `add` reads the line the way the PSP does (first `?`, last `secret=`, at least 2 characters, names up to 128 bytes).
+- **README** (finding 1): the "Quick" path said to delete and fill the memory stick, but Finder moves the deleted file to `.Trashes` on the memory stick itself; the text now says to delete it for good and points out that the footer warning only sees the name `OTPAUTH_KEYS`.
 
-**Ficou para depois** (decisão de não pôr numa versão ainda sem teste no aparelho, ou de custo baixo e risco só de negação de serviço):
-- Achado 6: tratar `.ENC` que existe e não abre como inválido, não como ausente (`sceIoGetstat` no `main.c`).
-- Achado 11: conferir os `malloc`/`calloc` do leitor de linhas e limitar o número de contas do texto puro.
-- S2: suspender com o teclado aberto deixa na tela o que já foi digitado; precisa ser visto no PSP antes de mexer no fluxo do teclado.
-- S4: o teclado do sistema guarda a própria cópia da senha; sem correção possível no app, só esta frase.
-- Medir no PSP (despejo de memória) o que realmente sobra no heap e na pilha depois de travar.
+**Left for later** (a decision not to put it in a version not yet tested on the device, or low cost and a risk of denial of service only):
+- Finding 6: treat a `.ENC` that exists and does not open as invalid, not as missing (`sceIoGetstat` in `main.c`).
+- Finding 11: check the `malloc`/`calloc` calls of the line reader and limit the number of plain-text accounts.
+- S2: sleeping with the keyboard open leaves on screen what has already been typed; this needs to be seen on the PSP before touching the keyboard flow.
+- S4: the system keyboard keeps its own copy of the password; no fix is possible in the app, only this sentence.
+- Measure on the PSP (memory dump) what really remains in the heap and on the stack after locking.
