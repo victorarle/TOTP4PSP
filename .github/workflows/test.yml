@@ -15,11 +15,10 @@ jobs:
       - run: python3 test/run.py
 
   # Builds the EBOOT with the PSPDEV release of the README and says whether it comes out as the one in the
-  # repository. Not yet run: until it has been seen green once it cannot fail the push (continue-on-error),
-  # and a different hash is a warning, because nobody knows yet whether Linux gives the same bytes as macOS.
+  # repository. A failed build or a warning fails the job. A different hash is only a warning: Linux does not
+  # give the same bytes as the macOS build the releases are made with (seen on the first run, v0.5.1).
   psp-build:
     runs-on: ubuntu-latest
-    continue-on-error: true
     env:
       PSPDEV_SHA256: 5dc9d785a5fd490ee9d5204b90f715efb6c46940ba3944036bbef9c993c17713   # pspdev-ubuntu-latest-x86_64.tar.gz of v20261101
     steps:

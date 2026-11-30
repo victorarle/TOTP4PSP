@@ -264,7 +264,7 @@ This builds `test/host` with AddressSanitizer and UndefinedBehaviorSanitizer and
 
 *(v0.4.1)* GitHub runs these tests on every push (`.github/workflows/test.yml`).
 
-*(v0.5.1)* `python3 test/mutate.py` plants, one at a time, 42 small mistakes in `sha2.c` and `totp.c` (a constant off by one, a check taken out) in a copy of the sources and says which of them no test notices; it takes about 10 minutes and GitHub runs it on tags. The workflow also builds the program for the PSP with the PSPDEV release named below and says whether the bytes come out as the `EBOOT.PBP` in the repository; it has not run yet, so until it has been seen working it cannot fail a push, and a different hash is only a warning.
+*(v0.5.1)* `python3 test/mutate.py` plants, one at a time, 42 small mistakes in `sha2.c` and `totp.c` (a constant off by one, a check taken out) in a copy of the sources and says which of them no test notices; it takes about 10 minutes and GitHub runs it on tags. The workflow also builds the program for the PSP with the PSPDEV release named below and says whether the bytes come out as the `EBOOT.PBP` in the repository. A build that fails or has warnings fails the check. A different hash is only a warning: on its first run (v0.5.1) the Linux toolchain built the program without warnings but not to the same bytes as the macOS one the releases are made with, so the releases stay reproducible on macOS only.
 
 `python3 test/run.py --host <binary> --expect v0.0.1` runs the same cases against a binary built from the unfixed code and expects exactly the v0.0.1 defects, which shows that the test can see them.
 
