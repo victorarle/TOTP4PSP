@@ -257,7 +257,7 @@ totp_free(struct OTPKey *head)
     num_skipped_lines = 0;
 }
 
-// ---- Encrypted key file (OTPAUTH_KEYS.ENC). The format is in docs/arquivo-cifrado.md ----
+// ---- Encrypted key file (OTPAUTH_KEYS.ENC). The format is in docs/encrypted-key-file.md ----
 //
 //   0  "TOTPENC" and the version byte 1       28      the text of a key file, encrypted
 //   8  PBKDF2 iterations, 32 bits big-endian  28 + n  HMAC-SHA1 of everything before it

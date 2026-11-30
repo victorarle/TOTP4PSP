@@ -197,7 +197,7 @@ The two seconds of "Unlocking..." are deliberate. Turning the password into a ke
 
 *(v0.4.1)* That step runs 3.6 times faster than in v0.4.0: SHA-1 is compiled with optimisation, and the CPU runs at its top clock while it lasts. On a PSP-3000, 12000 rounds took 0.53 s where v0.4.0 took 1.9 s, so the default went from 12000 to 43000 rounds: the same wait for you, 3.6 times the cost of every guess for an attacker. A file made with the old default still opens, in half a second; to get the new count, make it again (step 2 with `--force` at the end). v0.4.0 opens a 43000 round file too, in about 7 s.
 
-The key comes from PBKDF2-HMAC-SHA1; the text is encrypted with an HMAC-SHA1 key stream in counter mode; an HMAC-SHA1 over the whole file is checked before anything is decrypted, so a wrong password or a changed file never shows wrong codes. The tool uses only Python's standard library, and the host tests check the C code against it. The file format, byte by byte, and the reasoning are in [docs/arquivo-cifrado.md](docs/arquivo-cifrado.md) (in Portuguese). Checked on the host, in PPSSPP and, on 2026-11-29, on a PSP-3000.
+The key comes from PBKDF2-HMAC-SHA1; the text is encrypted with an HMAC-SHA1 key stream in counter mode; an HMAC-SHA1 over the whole file is checked before anything is decrypted, so a wrong password or a changed file never shows wrong codes. The tool uses only Python's standard library, and the host tests check the C code against it. The file format, byte by byte, and the reasoning are in [docs/encrypted-key-file.md](docs/encrypted-key-file.md) (in Portuguese). Checked on the host, in PPSSPP and, on 2026-11-29, on a PSP-3000.
 
 ## OTP Parameters
 

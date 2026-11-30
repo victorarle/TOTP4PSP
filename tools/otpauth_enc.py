@@ -13,7 +13,7 @@ Standard library only. The password is asked for on the terminal, never taken fr
 command line, and no key is ever printed: decrypt writes a file only you can read. Files
 inside this repository are refused, so that real keys cannot end up in it.
 
-The format (docs/arquivo-cifrado.md):
+The format (docs/encrypted-key-file.md):
 
      0  "TOTPENC" and the version byte 1       28      the text of the key file, encrypted
      8  PBKDF2 iterations, 32 bits big-endian  28 + n  HMAC-SHA1 of everything before it

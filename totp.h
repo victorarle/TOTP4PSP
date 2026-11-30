@@ -39,7 +39,7 @@ void totp_free(struct OTPKey *head);
 // Zeroes 4 KB of the stack below the caller: what a key derivation or an HMAC left there
 void totp_wipe_stack(void);
 
-// ---- Encrypted key file, OTPAUTH_KEYS.ENC (see docs/arquivo-cifrado.md) ----
+// ---- Encrypted key file, OTPAUTH_KEYS.ENC (see docs/encrypted-key-file.md) ----
 #define ENC_HEADER 28              // signature, version, iterations, salt
 #define ENC_TAG 20                 // HMAC-SHA1 at the end
 #define ENC_MAX_TEXT 65536         // largest key file text it may hold
