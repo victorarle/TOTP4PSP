@@ -182,7 +182,7 @@ Durante a derivação o app mostra "Unlocking..." e não responde: o HOME só sa
 ## 6. Comportamento no app
 
 **Ordem de leitura.**
-1. Existe `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`? O app usa só ele. O texto puro é ignorado, mesmo que exista e mesmo que o `.ENC` esteja inválido, a senha esteja errada ou o teclado seja cancelado. Não há volta automática para o texto puro.
+1. Existe `ms0:/PSP/COMMON/OTPAUTH_KEYS.ENC`? O app usa só ele. O texto puro é ignorado, mesmo que exista e mesmo que o `.ENC` esteja inválido, a senha esteja errada ou o teclado seja cancelado. Não há volta automática para o texto puro. (Exceção conhecida, da revisão de segurança da v0.5.0: se o `.ENC` existe mas **não abre** no cartão, por exemplo sendo uma pasta ou com erro de leitura, `enc_load` devolve nada e o app o trata como inexistente e lê o texto puro. Não expõe nada que o texto puro já não exponha; a tela dirá "No keys found" se ele não existir.)
 2. Não existe: lê `OTPAUTH_KEYS` exatamente como hoje, sem teclado e sem nada novo na tela.
 
 **Fluxo com `.ENC`.**
@@ -340,7 +340,7 @@ O ramo foi posto sobre o `main` da v0.3.1 antes da implementação e, depois, so
 
 Mudanças depois do lançamento da v0.4.0, testadas pelo Victor no PSP-3000 em 29/11/2026.
 
-- **Travar de novo.** Com as contas destravadas, o triângulo trava, e a suspensão do PSP também. As contas são apagadas da memória (`totp_free` zera os segredos antes de liberar) e a senha é pedida de novo. A suspensão é percebida de dois jeitos independentes: o callback de energia do sistema (`scePowerRegisterCallback`, eventos de suspender e de voltar) e um salto de mais de 3 s no relógio entre dois quadros. O arquivo cifrado fica na memória como foi lido e a cada destravamento se decifra uma cópia, então o cartão não é lido de novo. Isto fecha o caso "PSP em suspensão com o app aberto" da seção 1; o PSP ligado, com o app aberto e destravado, continua fora.
+- **Travar de novo.** Com as contas destravadas, o triângulo trava, e a suspensão do PSP também. As contas são apagadas da memória (`totp_free` zera os segredos e, desde a v0.5.1, os nomes antes de liberar; o que sobra está na seção 12) e a senha é pedida de novo. A suspensão é percebida de dois jeitos independentes: o callback de energia do sistema (`scePowerRegisterCallback`, eventos de suspender e de voltar) e um salto de mais de 3 s no relógio entre dois quadros. O arquivo cifrado fica na memória como foi lido e a cada destravamento se decifra uma cópia, então o cartão não é lido de novo. Isto fecha o caso "PSP em suspensão com o app aberto" da seção 1; o PSP ligado, com o app aberto e destravado, continua fora.
 - **Aviso de texto puro.** Enquanto `OTPAUTH_KEYS` existir ao lado do `.ENC`, o rodapé mostra "plain key file present" em âmbar: a proteção só existe depois da fase C da seção 9.
 - **Derivação mais rápida.** Só o SHA-1 (`sha1.o`, `hmac_sha1.o`) passou a ser compilado com `-O2 -fno-strict-aliasing`; o resto continua em `-O0`. A derivação roda no clock máximo (`scePowerSetClockFrequency(333, 333, 166)`) e o clock anterior volta depois. O autoteste da RFC 6238 ao abrir cobre o SHA-1 otimizado. **Medido: 12.000 iterações em 0,53 s a 334 MHz**, cerca de 22.600 por segundo, 3,6 vezes a v0.4.0 (6.300 por segundo). Para 1,9 s a conta dá 43.019; **padrão novo da ferramenta: 43.000**. A tela de senha errada mostra o clock junto do tempo. A v0.4.0 abre um arquivo de 43.000 iterações em cerca de 7 s; o teto de 200.000 leva cerca de 9 s na v0.4.1.
 - **`otpauth_enc.py add`.** Acrescenta uma linha `otpauth://totp/` a um `.ENC` sem gravar texto puro no disco: decifra na memória, pede a linha sem eco, recusa linha repetida ou que o PSP não leria, e grava com sal novo, mesma senha e mesmo número de iterações. Substitui, para acrescentar, o caminho `decrypt`, editar, `encrypt` da seção 7.
@@ -357,3 +357,22 @@ A v0.4.1 apagava a lista de contas ao travar (`totp_free`), mas o cálculo de ca
 O que continua fora do alcance do programa: cópias que as bibliotecas do PSP guardam (teclado do sistema, `stdio`), e o resto de pilha de funções do sistema. Resto de pilha não se prova no Mac; vale a leitura, e a revisão de segurança independente (sessão `totp4psp-revisao`) olha isso.
 
 Também mudou o código do cálculo: `calcToken` e `mod_hotp` deixaram de ser públicos (só `totp_at`, que confere `totp_supported`, está em `totp.h`), e `parseByte` só aceita número inteiro (`digits=8x` deixou de valer 8).
+
+### O que a revisão de segurança independente achou (29/11/2026) e o que a v0.5.1 fez
+
+Uma sessão que não escreveu o código leu a v0.5.0 (nota `totp4psp-revisao-seguranca.md`, 11 achados confirmados e 4 suspeitas). A construção criptográfica passou: PBKDF2, chaves por rótulo, fluxo em contador, MAC antes de decifrar, comparação em tempo constante e a máquina de estados da trava (nenhum caminho mostra contas do `.ENC` sem senha). O que a revisão derrubou foram afirmações exageradas, e a v0.5.1 corrige as que o código alcança:
+
+- **Texto decifrado no heap liberado** (achado 2): o `fmemopen` da newlib copia o texto para um buffer de 1 KB do heap que o `fclose` libera sem zerar. `readOTPText` agora desliga o buffer (`setvbuf(_IONBF)`). Pelo ELF e pelo código da biblioteca; não medido num PSP.
+- **Nomes, rótulo e códigos** (achado 4): `totp_free` zera nome, emissor e algoritmo, e o app zera `label`, `nextCode` e `codes` ao travar.
+- **Pilha** (S1 e S3): `totp_wipe_stack()` zera 4 KB abaixo do chamador depois da derivação, ao travar e ao sair pelo HOME; é mais fundo que qualquer cadeia de cálculo (a maior, SHA-512, usa cerca de 1,7 KB). O app também chama `totp_free` ao sair.
+- **Senha parcial** (achado 7): `oskText` zera o buffer quando a senha tem caractere que nenhuma senha tem.
+- **Arquivo plantado** (achados 3 e 5): nome ou emissor com mais de 128 bytes (`TOTP_NAME_MAX`) faz a linha ser pulada e contada, porque o desenho escreve 96 bytes por caractere numa lista de 1 MB fixos; byte que não é UTF-8 bem formado vira `?`, porque o intraFont lê além do fim com uma sequência cortada. Os dois ficam na parte que os testes do host não compilam; as regras estão em `totp.c` e são testadas.
+- **Ferramenta** (achados 8, 9 e 10): temporário de nome aleatório criado só para o dono (`mkstemp`) e `fsync` antes do `os.replace`; recusa de pastas por identidade (`samefile`) em todos os níveis, não por nome; `add` lê a linha como o PSP lê (primeiro `?`, última `secret=`, ao menos 2 caracteres, nomes até 128 bytes).
+- **README** (achado 1): o caminho "Quick" mandava apagar e encher o cartão, mas o Finder move o arquivo apagado para `.Trashes` no próprio cartão; o texto agora manda apagar de verdade e lembra que o aviso do rodapé só vê o nome `OTPAUTH_KEYS`.
+
+**Ficou para depois** (decisão de não pôr numa versão ainda sem teste no aparelho, ou de custo baixo e risco só de negação de serviço):
+- Achado 6: tratar `.ENC` que existe e não abre como inválido, não como ausente (`sceIoGetstat` no `main.c`).
+- Achado 11: conferir os `malloc`/`calloc` do leitor de linhas e limitar o número de contas do texto puro.
+- S2: suspender com o teclado aberto deixa na tela o que já foi digitado; precisa ser visto no PSP antes de mexer no fluxo do teclado.
+- S4: o teclado do sistema guarda a própria cópia da senha; sem correção possível no app, só esta frase.
+- Medir no PSP (despejo de memória) o que realmente sobra no heap e na pilha depois de travar.
