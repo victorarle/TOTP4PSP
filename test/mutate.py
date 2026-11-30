@@ -57,6 +57,10 @@ M = [  # name, file, old text, new text
     ("totp_selftest: count not checked", "totp.c", "return checked == TOTP_SELFTEST_CODES ? (int)checked : 0;", "return 1;"),
     ("parseByte: 8x is 8", "totp.c", "(end == value || *end != '\\0' || v < 1", "(end == value || v < 1"),
     ("totp_demo: SHA256 key of 20 bytes", "totp.c", '"SHA256", 32, 8, 30}', '"SHA256", 20, 8, 30}'),
+    ("cleanUtf8: lead of 3 bytes taken for 2", "totp.c", "(*p >= 0xE0 && *p <= 0xEF) ? 2 : -1", "(*p >= 0xE0 && *p <= 0xEF) ? 1 : -1"),
+    ("cleanUtf8: a cut-off sequence kept", "totp.c", "if (need < 0 || i <= need)", "if (need < 0)"),
+    ("name limit: one more byte", "totp.c", "strlen(key->name) > TOTP_NAME_MAX ||", "strlen(key->name) > TOTP_NAME_MAX + 1 ||"),
+    ("issuer not limited", "totp.c", "(key->issuer != NULL && strlen(key->issuer) > TOTP_NAME_MAX)", "0"),
     ("totp_clock: seconds left again", "totp.c", 'snprintf(out, size, "UTC %s", stamp);', 'snprintf(out, size, "UTC %s  1 s", stamp);'),
 ]
 
@@ -82,8 +86,11 @@ def main():
                 return None
             caught = ["selftest"] if run.checks("fixed")[1] else []
             for name, f in groups:
-                if f("fixed")[1]:
-                    return caught + [name]
+                try:
+                    if f("fixed")[1]:
+                        return caught + [name]
+                except Exception:  # a test that cannot even read the output has noticed too
+                    return caught + [name + " (error)"]
             return caught
 
         base = check()

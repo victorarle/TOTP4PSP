@@ -337,6 +337,8 @@ oskText(char *out)
         out[i] = (char)oskOut[i];
     }
     out[result == 1 ? i : 0] = '\0';
+    if (result != 1)
+        totp_wipe(out, PASSWORD_MAX + 1);   // what was copied before the character that no password has
     totp_wipe(oskOut, sizeof(oskOut));
     return result;
 }
@@ -531,6 +533,7 @@ main(int argc, char **argv)
     int battery = -1, batteryLow = 0;  // charge in percent, read once a second; -1: none or unknown
     time_t batteryAt = -1;
     char nextCode[SHOWN_SIZE] = "";    // the selected key's next code, in the last seconds of the current one
+    char label[2 * TOTP_NAME_MAX + 4]; // the selected key's label: here and not in the loop, to be wiped on locking
     struct OTPKey *key;
     time_t codesAt = 0;                // the second the codes were last looked at
     int codesValid = 0;
@@ -577,12 +580,17 @@ main(int argc, char **argv)
         lastNow = now;
         if (lock == LOCK_OPEN && (slept || (buttonInput.Buttons & PSP_CTRL_TRIANGLE)))
         {
+            if (codes != NULL)
+                totp_wipe(codes, (num_otp_keys + 1) * sizeof(*codes));   // before totp_free() resets the count
+            totp_wipe(label, sizeof(label));
+            totp_wipe(nextCode, sizeof(nextCode));
             totp_free(head);
             head = NULL;
             free(keys);
             free(codes);
             keys = NULL;               // listed again, empty, at the next frame
             codes = NULL;
+            totp_wipe_stack();
             selected = 0;
             shownSelected = shownFirst = 0;
             nameX = MARGIN;
@@ -785,8 +793,7 @@ main(int argc, char **argv)
                               INTRAFONT_SCROLL_LEFT);
             if (i == selected)
             {
-                // With the issuer in front. A key file line is under 2048 bytes, so this is never cut
-                char label[2100];
+                // With the issuer in front; names are at most TOTP_NAME_MAX bytes, so this is never cut
                 totp_label(keys[i], label, sizeof(label));
                 nameX = intraFontPrintColumn(ltn[0], nameX, y + 21 + 2 * band, width, label);
             }
@@ -935,6 +942,7 @@ main(int argc, char **argv)
             }
             totp_wipe(text, encLen);
             free(text);
+            totp_wipe_stack();             // the key derivation leaves the password's SHA-1 blocks on it
         }
 #ifdef UI_PREVIEW
         if (frame % 60 == 59 && frame < 600)
@@ -951,6 +959,9 @@ main(int argc, char **argv)
 #endif
     }
 
+    // Leaving by HOME: nothing of the keys is left for the next program to find
+    totp_free(head);
+    totp_wipe_stack();
     sceKernelExitGame();
 
     return 0;

@@ -31,8 +31,13 @@ extern int num_skipped_lines;  // lines of the key file that were not usable
 struct OTPKey *readOTPFile(char *filePath);
 // The same from the text of a key file in memory
 struct OTPKey *readOTPText(char *text, size_t len);
-// Wipes the secrets and frees the list; both counts above go back to 0
+// Wipes the secrets and the names and frees the list; both counts above go back to 0
 void totp_free(struct OTPKey *head);
+// Longest account name, and longest issuer, in bytes once decoded: a line with a longer one is skipped.
+// (An account's name is drawn once per visible row, and the drawing list is a fixed size.)
+#define TOTP_NAME_MAX 128
+// Zeroes 4 KB of the stack below the caller: what a key derivation or an HMAC left there
+void totp_wipe_stack(void);
 
 // ---- Encrypted key file, OTPAUTH_KEYS.ENC (see docs/arquivo-cifrado.md) ----
 #define ENC_HEADER 28              // signature, version, iterations, salt

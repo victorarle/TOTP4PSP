@@ -55,6 +55,40 @@ percentDecode(char *s)
 #define PREFIX "otpauth://totp/"
 #define PREFIX_LEN 15
 
+// Wipes and frees one key: its secret, and the names too, which are the user's own business
+static void
+freeKey(struct OTPKey *key)
+{
+    totp_wipe(key->secret, key->secret_len);
+    free(key->secret);
+    if (key->name != NULL) totp_wipe(key->name, strlen(key->name));
+    free(key->name);
+    if (key->issuer != NULL) totp_wipe(key->issuer, strlen(key->issuer));
+    free(key->issuer);
+    if (key->algorithm != NULL) totp_wipe(key->algorithm, strlen(key->algorithm));
+    free(key->algorithm);
+    free(key);
+}
+
+// Every byte that is not part of a well-formed UTF-8 sequence of 1 to 3 bytes (what the font code
+// decodes) becomes '?'. A sequence cut off at the end of a name would make it read past the string.
+static void
+cleanUtf8(char *s)
+{
+    unsigned char *p = (unsigned char *)s;
+    while (*p != '\0')
+    {
+        int need = *p < 0x80 ? 0 : (*p >= 0xC2 && *p <= 0xDF) ? 1 : (*p >= 0xE0 && *p <= 0xEF) ? 2 : -1;
+        int i = 1;
+        while (i <= need && (p[i] & 0xC0) == 0x80)
+            i++;
+        if (need < 0 || i <= need)
+            *p++ = '?';
+        else
+            p += need + 1;
+    }
+}
+
 // Parse one line of the key file into a new OTPKey. Returns NULL when the line
 // is not a usable otpauth://totp/ entry (the caller skips it). Edits `line`.
 static struct OTPKey *
@@ -122,8 +156,11 @@ parseOTPLine(char *line)
     }
 
     struct OTPKey *key = calloc(1, sizeof(struct OTPKey));
+    key->secret = secret;
+    key->secret_len = secretLen;
     key->name = strdup(line + PREFIX_LEN);
     percentDecode(key->name);
+    cleanUtf8(key->name);
     if (alg != NULL)
         key->algorithm = strdup(alg);
     key->digits = dig;
@@ -132,9 +169,14 @@ parseOTPLine(char *line)
     {
         key->issuer = strdup(iss);
         percentDecode(key->issuer);
+        cleanUtf8(key->issuer);
     }
-    key->secret = secret;
-    key->secret_len = secretLen;
+    // A name that long would not be a name: it is how a file made to overflow the drawing list looks
+    if (strlen(key->name) > TOTP_NAME_MAX || (key->issuer != NULL && strlen(key->issuer) > TOTP_NAME_MAX))
+    {
+        freeKey(key);
+        return NULL;
+    }
     return key;
 }
 
@@ -190,22 +232,25 @@ readOTPFile(char *filePath)
 struct OTPKey *
 readOTPText(char *text, size_t len)
 {
-    return len == 0 ? NULL : readOTPStream(fmemopen(text, len, "r"));
+    if (len == 0)
+        return NULL;
+    FILE *f = fmemopen(text, len, "r");
+    // No buffer of the stream's own: it would copy the whole text, decrypted, into a block of the
+    // heap that is freed with the keys and not wiped
+    if (f != NULL)
+        setvbuf(f, NULL, _IONBF, 0);
+    return readOTPStream(f);
 }
 
-// Locking again: nothing of the keys may stay in memory, and the next read counts from 0
+// Locking again: the keys are wiped before they are freed, and the next read counts from 0.
+// (What the system's libraries keep of them is out of reach.)
 void
 totp_free(struct OTPKey *head)
 {
     while (head != NULL)
     {
         struct OTPKey *next = head->next;
-        totp_wipe(head->secret, head->secret_len);
-        free(head->secret);
-        free(head->name);
-        free(head->issuer);
-        free(head->algorithm);
-        free(head);
+        freeKey(head);
         head = next;
     }
     num_otp_keys = 0;
@@ -233,6 +278,17 @@ totp_wipe(void *p, size_t n)
     volatile uint8_t *v = p;
     while (n--)
         *v++ = 0;
+}
+
+// The stack under the caller, zeroed. Not inlined, so that its 4 KB lie where the frames of the key
+// derivation and of the HMAC were (the deepest chain of them, SHA-512's, takes about 1.7 KB).
+void __attribute__((noinline))
+totp_wipe_stack(void)
+{
+    volatile uint8_t pad[4096];
+    size_t i;
+    for (i = 0; i < sizeof(pad); i++)
+        pad[i] = 0;
 }
 
 // HMAC-SHA1 with the two key blocks already hashed: PBKDF2 runs the same key thousands of

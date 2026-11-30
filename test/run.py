@@ -37,7 +37,7 @@ def run(content, t=59, mode=None):
     if p.returncode != 0:
         line = next((l for l in p.stderr.decode(errors="replace").splitlines() if "Sanitizer" in l or "runtime error" in l), f"rc={p.returncode}")
         return "crash", line.strip()[:80]
-    return "ok", p.stdout.decode()
+    return "ok", p.stdout.decode(errors="replace")  # a byte that is not UTF-8 is a wrong output, not a crash of the test
 
 
 def emulate_v001(k: bytes):
@@ -119,6 +119,15 @@ def parameters(expect):
         ("MD5", line(["algorithm=MD5", "digits=6", "period=30"]), "P ------\n", "fail"),
         ("9 digits", line(["algorithm=SHA1", "digits=9", "period=30"]), "P ------\n", "fail"),
         ("digits=262", line(["algorithm=SHA1", "digits=262", "period=30"]), "P ------\n", "fail"),
+        # Names go to the font code, which reads UTF-8: a sequence that is cut off or not well formed is a "?"
+        ("UTF-8 cut at the end", URI.format(n="conta%C3", s=B32).encode() + b"\n", "conta? 287082\n", "fail"),
+        ("UTF-8 not well formed", URI.format(n="a%FFb%80c%E2%82", s=B32).encode() + b"\n", "a?b?c?? 287082\n", "fail"),
+        ("UTF-8 of 3 bytes kept", URI.format(n="%E2%82%AC", s=B32).encode() + b"\n", "\u20ac 287082\n", "fail"),
+        # A name or an issuer over TOTP_NAME_MAX (128) bytes: the line is skipped
+        ("name of 128 bytes", URI.format(n="x" * 128, s=B32).encode() + b"\n", "x" * 128 + " 287082\n", "fail"),
+        ("name of 129 bytes", URI.format(n="x" * 129, s=B32).encode() + b"\n", "", "fail"),
+        ("name of 129 after decoding", URI.format(n="%78" * 129, s=B32).encode() + b"\n", "", "fail"),
+        ("issuer of 129 bytes", line(["algorithm=SHA1", "digits=6", "period=30", "issuer=" + "y" * 129]), "", "fail"),
         # A number with something after it is not that number (it was read as 8 before v0.5.1)
         ("digits=8x", line(["algorithm=SHA1", "digits=8x", "period=30"]), "P ------\n", "fail"),
         ("period=30x", line(["algorithm=SHA1", "digits=6", "period=30x"]), "P ------\n", "fail"),
@@ -387,6 +396,33 @@ def tool(expect):
             ["another password!!", line], [good, line], [good, "otpauth://hotp/x?secret=" + B32], [good, "otpauth://totp/x?issuer=T"],
             [good, "otpauth://totp/x?secret=not base32!"], [good, URI.format(n="a\tb", s=B32)], [good, URI.format(n="x" * 2040, s=B32)])]
         results.append(("add: wrong password, repeated or unusable line refused", all(refused) and open(dst, "rb").read() == after, str(refused)))
+        # A line that the tool takes is a line that the PSP reads, and the other way for these: the forms in
+        # which the two used to disagree (no "?", a second "?", a second secret=, one character)
+        takes = lambda s: not cli(["add", dst], good, s)[0]
+        wrong, taken = [], 0
+        for s, ok in ((f"otpauth://totp/x?secret={B32}", True), (f"otpauth://totp/x&secret={B32}", False), (f"otpauth://totp/a?b?secret={B32}", False),
+                      (f"otpauth://totp/x?secret={B32}&secret=!!!", False), (f"otpauth://totp/x?secret=A", False),
+                      (f"otpauth://totp/x?secret=!!&secret={B32}", True), (f"otpauth://totp/{'n' * 129}?secret={B32}", False),
+                      (f"otpauth://totp/x?issuer={'i' * 129}&secret={B32}", False), (f"otpauth://totp/{'n' * 128}?secret={B32}", True)):
+            if takes(s) != ok:
+                wrong.append(s[:40])
+            elif ok:  # taken: the C code must read exactly one more key (One and Two were there)
+                taken += 1
+                if len(run(enc.decrypt_bytes(open(dst, "rb").read(), good.encode()))[1].splitlines()) != 2 + taken:
+                    wrong.append("C reads another number of keys after " + s[:30])
+        results.append(("add takes what the PSP reads, and no more", not wrong, str(wrong)))
+        # The temporary is its own file: one left behind under the old fixed name is neither used nor changed
+        leftover = dst + ".tmp"
+        open(leftover, "wb").write(b"old")
+        os.chmod(leftover, 0o644)
+        cli(["decrypt", dst, back, "--force"], good)
+        results.append(("temporary: a leftover .tmp is not used", open(leftover, "rb").read() == b"old" and os.stat(leftover).st_mode & 0o777 == 0o644
+                        and os.stat(back).st_mode & 0o777 == 0o600 and not [n for n in os.listdir(d) if n.startswith(".otpauth-")], ""))
+        os.remove(leftover)
+        # The repository named in other letters (a volume that ignores case) is still the repository
+        swapped = os.path.join(HERE, "..").replace("totp4psp", "TOTP4PSP", 1)
+        if os.path.samefile(os.path.join(HERE, ".."), swapped) if os.path.exists(swapped) else False:
+            results.append(("repository in other letters refused", "repository" in str(cli(["decrypt", dst, os.path.join(swapped, "no")], good)[0]), ""))
         open(src, "wb").write(bytes(enc.MAX_TEXT + 1))
         results.append(("key file too large: refused", cli(["encrypt", src, os.path.join(d, "no")], good, good)[0] is not None, ""))
     limit = re.search(r"#define ENC_MAX_ITERATIONS (\d+)", open(os.path.join(HERE, "..", "totp.h")).read())

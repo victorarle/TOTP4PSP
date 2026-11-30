@@ -19,13 +19,14 @@ The format (docs/arquivo-cifrado.md):
      8  PBKDF2 iterations, 32 bits big-endian  28 + n  HMAC-SHA1 of everything before it
     12  salt, 16 random bytes
 """
-import argparse, getpass, hashlib, hmac, os, re, secrets, sys
+import argparse, getpass, hashlib, hmac, os, re, secrets, sys, tempfile
 
 MAGIC = b"TOTPENC\x01"
 HEADER, TAG, SALT = 28, 20, 16
 MAX_TEXT = 65536
 MAX_ITERATIONS = 200000  # the same as ENC_MAX_ITERATIONS in totp.h: the PSP refuses more
 ITERATIONS = 43000       # about 1.9 s on a PSP-3000 with v0.4.1 (12000 took 0.53 s there); the wait at every start
+NAME_MAX = 128           # the same as TOTP_NAME_MAX in totp.h
 MIN_PASSWORD, MAX_PASSWORD = 12, 64  # the PSP keyboard is opened for 64 characters
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -68,10 +69,18 @@ def decrypt_bytes(file, password):
 
 
 def outside_repo(path):
-    try:
-        inside = os.path.commonpath([REPO, os.path.realpath(path)]) == REPO
-    except ValueError:  # Windows: another drive, so not in here
-        inside = False
+    # Every folder above the path is compared with the repository by identity, not by name: on a
+    # volume that ignores case (macOS), "~/code/TOTP4PSP" is the same folder as "~/code/totp4psp"
+    inside, p = False, os.path.realpath(path)
+    while True:
+        try:
+            inside = inside or os.path.samefile(p, REPO)
+        except OSError:  # not there yet (a file to be made), or Windows: another drive
+            pass
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
     if inside:
         sys.exit(f"{path}: inside the TOTP4PSP repository; keep real key files out of it")
     return path
@@ -91,8 +100,16 @@ def ask_password(ask, new):
 
 def with_line(text, line):
     """`text` with the key line added at the end, or ValueError if the PSP could not use it."""
-    if not line.startswith(b"otpauth://totp/") or not re.search(rb"[?&]secret=[A-Za-z2-7]+=*(&|$)", line):
-        raise ValueError("not an otpauth://totp/ line with a Base32 secret= in it")
+    # Read as the PSP reads it: the query starts at the first "?", it is split at "&", and the LAST
+    # secret= counts; it must be Base32 of at least one byte (two characters) and the names not too long
+    head, _, query = line.partition(b"?")
+    params = [p.partition(b"=") for p in query.split(b"&")]
+    secrets_ = [v for k, _, v in params if k == b"secret"]
+    if not head.startswith(b"otpauth://totp/") or not query or not secrets_ \
+            or not re.fullmatch(rb"[A-Za-z2-7]{2,}=*", secrets_[-1]):
+        raise ValueError("not an otpauth://totp/ line with a Base32 secret= of at least 2 characters in it")
+    if len(head) - len(b"otpauth://totp/") > NAME_MAX or any(len(v) > NAME_MAX for k, _, v in params if k == b"issuer"):
+        raise ValueError(f"the name or the issuer is longer than {NAME_MAX} bytes: the PSP skips such a line")
     if any(c < 32 or c == 127 for c in line) or len(line) > 2046:  # the PSP reads lines into 2048 bytes
         raise ValueError("the line has a control character in it, or is longer than 2046 bytes")
     if line in text.splitlines():
@@ -115,10 +132,19 @@ def write(path, data, force):
     """Whole or not at all, readable by the owner only; an existing file needs --force."""
     if os.path.exists(path) and not force:
         sys.exit(f"{path}: exists (--force to replace it)")
-    tmp = path + ".tmp"
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    # A temporary of its own, with a name nobody can have planted, made for the owner only (mkstemp):
+    # a leftover or a link under a fixed name would be written to, with whatever mode it had.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".otpauth-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())  # a stick pulled out without ejecting must not keep half a file
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 def main(argv=None, ask=getpass.getpass):
